@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, appName, highlight, message, relativeTime, type Item, type Status } from "./api";
 
   const PREVIEW_LIMIT = 20_000;
@@ -187,6 +188,14 @@
     return () => unlisten.forEach((p) => p.then((f) => f()));
   });
 
+  /** Drags the undecorated popup from its header or footer, but not from controls in them. */
+  function drag(e: MouseEvent) {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("input, button, textarea, a")) return;
+    e.preventDefault();
+    getCurrentWindow().startDragging();
+  }
+
   /** Splits text into numbered lines with tabs and trailing spaces made visible. */
   function previewLines(text: string) {
     const clipped = text.length > PREVIEW_LIMIT ? text.slice(0, PREVIEW_LIMIT) : text;
@@ -200,7 +209,8 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="popup">
-  <header>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <header onmousedown={drag}>
     <svg class="glass" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
       <path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -323,7 +333,9 @@
     </section>
   </main>
 
-  <footer>
+  <!-- The footer is a drag handle for the undecorated window. -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <footer onmousedown={drag}>
     {#if error}
       <span class="error" role="alert">{error}</span>
     {:else}
@@ -347,6 +359,7 @@
   }
 
   header {
+    cursor: grab;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -361,6 +374,7 @@
     flex: none;
   }
   header input {
+    cursor: text;
     flex: 1;
     min-width: 0;
     border: 0;
@@ -581,6 +595,7 @@
   }
 
   footer {
+    cursor: grab;
     display: flex;
     gap: 16px;
     padding: 7px 16px;
