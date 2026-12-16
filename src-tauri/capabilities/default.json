@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Minimal permissions for the popup and settings windows. App commands are defined in Rust; nothing else (filesystem, shell, network) is exposed.",
+  "windows": ["popup", "settings"],
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-hide",
+    "core:window:allow-close"
+  ]
+}

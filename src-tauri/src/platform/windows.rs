@@ -1,0 +1,400 @@
+//! Windows backend: clipboard listener, clipboard writes, paste, DPAPI.
+
+use std::{
+    ffi::c_void,
+    sync::OnceLock,
+    thread,
+    time::Duration,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM},
+        Security::Cryptography::{
+            CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+        },
+        System::{
+            DataExchange::{
+                AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+                GetClipboardOwner, IsClipboardFormatAvailable, OpenClipboard,
+                RegisterClipboardFormatW, SetClipboardData,
+            },
+            LibraryLoader::GetModuleHandleW,
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+            Threading::{
+                GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            },
+        },
+        UI::{
+            Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+                SendInput, VIRTUAL_KEY, VK_CONTROL, VK_V,
+            },
+            WindowsAndMessaging::{
+                CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
+                GetWindowThreadProcessId, HWND_MESSAGE, MSG, RegisterClassW, SetForegroundWindow,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLIPBOARDUPDATE, WNDCLASSW,
+            },
+        },
+    },
+    core::{PCWSTR, PWSTR, w},
+};
+
+use super::{Captured, WindowHandle};
+use crate::{
+    crypto::SecretProtector,
+    error::{Error, Result},
+};
+
+type Handler = Box<dyn Fn(Captured) + Send + Sync>;
+static HANDLER: OnceLock<Handler> = OnceLock::new();
+
+struct Formats {
+    /// Set on everything clipmem writes, so the watcher skips it.
+    own: u32,
+    /// Standard opt-out formats used by password managers and similar apps.
+    exclude_monitor: u32,
+    can_include_history: u32,
+    viewer_ignore: u32,
+}
+
+fn formats() -> &'static Formats {
+    static F: OnceLock<Formats> = OnceLock::new();
+    F.get_or_init(|| unsafe {
+        Formats {
+            own: RegisterClipboardFormatW(w!("ClipmemOwnContent")),
+            exclude_monitor: RegisterClipboardFormatW(w!(
+                "ExcludeClipboardContentFromMonitorProcessing"
+            )),
+            can_include_history: RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
+            viewer_ignore: RegisterClipboardFormatW(w!("Clipboard Viewer Ignore")),
+        }
+    })
+}
+
+fn has_format(format: u32) -> bool {
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+/// Holds the clipboard open; closes it on drop. Retries because other apps
+/// often hold the clipboard for a few milliseconds right after a change.
+struct OpenGuard;
+
+impl OpenGuard {
+    fn open() -> Result<Self> {
+        for attempt in 0..10 {
+            if unsafe { OpenClipboard(None) }.is_ok() {
+                return Ok(OpenGuard);
+            }
+            thread::sleep(Duration::from_millis(5 + attempt * 5));
+        }
+        Err(Error::Clipboard("the clipboard is busy (held by another app)".into()))
+    }
+}
+
+impl Drop for OpenGuard {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseClipboard() };
+    }
+}
+
+/// Reads a clipboard format as raw bytes. The clipboard must be open.
+fn read_bytes(format: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let handle = GetClipboardData(format).ok()?;
+        let mem = HGLOBAL(handle.0);
+        let size = GlobalSize(mem);
+        let ptr = GlobalLock(mem) as *const u8;
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+        let _ = GlobalUnlock(mem);
+        Some(bytes)
+    }
+}
+
+fn read_capture() -> Option<Captured> {
+    let f = formats();
+    if has_format(f.own) || has_format(f.exclude_monitor) || has_format(f.viewer_ignore) {
+        return None;
+    }
+    if !has_format(u32::from(CF_UNICODETEXT.0)) {
+        return None;
+    }
+    // Read the owner before opening: the owner window can go away quickly.
+    let source = unsafe { GetClipboardOwner() }
+        .ok()
+        .or_else(|| Some(unsafe { GetForegroundWindow() }))
+        .and_then(process_name);
+
+    let _guard = OpenGuard::open().ok()?;
+    if has_format(f.can_include_history) {
+        // A DWORD of 0 means "do not keep this in clipboard history".
+        if let Some(b) = read_bytes(f.can_include_history) {
+            if b.len() >= 4 && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == 0 {
+                return None;
+            }
+        }
+    }
+    let bytes = read_bytes(u32::from(CF_UNICODETEXT.0))?;
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    Some(Captured { text, source })
+}
+
+fn process_name(hwnd: HWND) -> Option<String> {
+    if hwnd.0.is_null() {
+        return None;
+    }
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        ok.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit(['\\', '/']).next().map(str::to_owned)
+    }
+}
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_CLIPBOARDUPDATE {
+        if let (Some(handler), Some(c)) = (HANDLER.get(), read_capture()) {
+            handler(c);
+        }
+        return LRESULT(0);
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+/// Starts the clipboard listener on its own thread. Call once.
+pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Result<()> {
+    HANDLER
+        .set(Box::new(on_copy))
+        .map_err(|_| Error::Clipboard("watcher already started".into()))?;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<()>>();
+    thread::Builder::new()
+        .name("clipboard-watcher".into())
+        .spawn(move || unsafe {
+            let setup = || -> windows::core::Result<HWND> {
+                let instance = GetModuleHandleW(None)?;
+                let class = w!("ClipmemWatcher");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(wnd_proc),
+                    hInstance: instance.into(),
+                    lpszClassName: class,
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    class,
+                    PCWSTR::null(),
+                    WINDOW_STYLE(0),
+                    0, 0, 0, 0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    Some(instance.into()),
+                    None,
+                )?;
+                AddClipboardFormatListener(hwnd)?;
+                Ok(hwnd)
+            };
+            match setup() {
+                Ok(_) => {
+                    let _ = tx.send(Ok(()));
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(Error::Clipboard(format!("cannot listen to the clipboard: {e}"))));
+                    return;
+                }
+            }
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        })?;
+    rx.recv().unwrap_or_else(|_| Err(Error::Clipboard("watcher thread died".into())))
+}
+
+/// Allocates a movable global block holding `bytes`.
+fn global_from(bytes: &[u8]) -> Result<HGLOBAL> {
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1))
+            .map_err(|e| Error::Clipboard(e.to_string()))?;
+        let ptr = GlobalLock(mem) as *mut u8;
+        if ptr.is_null() {
+            let _ = GlobalFree(Some(mem));
+            return Err(Error::Clipboard("GlobalLock failed".into()));
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        let _ = GlobalUnlock(mem);
+        Ok(mem)
+    }
+}
+
+fn put(format: u32, bytes: &[u8]) -> Result<()> {
+    let mem = global_from(bytes)?;
+    // On success the clipboard owns the memory; on failure we must free it.
+    if let Err(e) = unsafe { SetClipboardData(format, Some(HANDLE(mem.0))) } {
+        let _ = unsafe { GlobalFree(Some(mem)) };
+        return Err(Error::Clipboard(e.to_string()));
+    }
+    Ok(())
+}
+
+pub fn set_clipboard_text(text: &str) -> Result<()> {
+    let mut bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let _guard = OpenGuard::open()?;
+    unsafe { EmptyClipboard() }.map_err(|e| Error::Clipboard(e.to_string()))?;
+    put(u32::from(CF_UNICODETEXT.0), &bytes)?;
+    put(formats().own, &[1])?;
+    // Best effort: don't leave a plaintext copy in our own heap.
+    bytes.iter_mut().for_each(|b| *b = 0);
+    Ok(())
+}
+
+pub fn foreground_window() -> Option<WindowHandle> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.0.is_null()).then(|| WindowHandle(hwnd.0 as isize))
+}
+
+pub fn is_own_window(w: WindowHandle) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(w.0 as *mut c_void), Some(&mut pid)) };
+    pid == unsafe { GetCurrentProcessId() }
+}
+
+fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Focuses `target` and sends Ctrl+V to it.
+pub fn paste_into(target: WindowHandle) -> Result<()> {
+    let hwnd = HWND(target.0 as *mut c_void);
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        // Give the target a moment to become active and process focus messages.
+        for _ in 0..20 {
+            if GetForegroundWindow() == hwnd {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        if GetForegroundWindow() != hwnd {
+            return Err(Error::Clipboard("could not focus the previous window".into()));
+        }
+        thread::sleep(Duration::from_millis(30));
+        let inputs = [
+            key(VK_CONTROL, false),
+            key(VK_V, false),
+            key(VK_V, true),
+            key(VK_CONTROL, true),
+        ];
+        let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        if sent as usize != inputs.len() {
+            return Err(Error::Clipboard("the paste keystroke was blocked".into()));
+        }
+    }
+    Ok(())
+}
+
+/// DPAPI: secrets are bound to the current Windows user account.
+pub struct Dpapi;
+
+pub fn protector() -> Box<dyn SecretProtector> {
+    Box::new(Dpapi)
+}
+
+fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
+    CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 }
+}
+
+fn take_blob(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    unsafe {
+        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        std::ptr::write_bytes(out.pbData, 0, out.cbData as usize);
+        LocalFree(Some(HLOCAL(out.pbData as *mut c_void)));
+        v
+    }
+}
+
+/// Extra entropy so other apps of the same user can't unwrap the key with a
+/// plain `CryptUnprotectData` call without knowing this value.
+const ENTROPY: &[u8] = b"clipmem/v1/history-key";
+
+impl SecretProtector for Dpapi {
+    fn protect(&self, plain: &[u8]) -> Result<Vec<u8>> {
+        let input = blob(plain);
+        let entropy = blob(ENTROPY);
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        unsafe {
+            CryptProtectData(
+                &input,
+                w!("clipmem history key"),
+                Some(&entropy),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        }
+        .map_err(|e| Error::Crypto(format!("DPAPI protect failed: {e}")))?;
+        Ok(take_blob(out))
+    }
+
+    fn unprotect(&self, sealed: &[u8]) -> Result<Vec<u8>> {
+        let input = blob(sealed);
+        let entropy = blob(ENTROPY);
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        unsafe {
+            CryptUnprotectData(
+                &input,
+                None,
+                Some(&entropy),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        }
+        .map_err(|e| Error::Crypto(format!("DPAPI unprotect failed: {e}")))?;
+        Ok(take_blob(out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpapi_roundtrip() {
+        let sealed = Dpapi.protect(b"key material").unwrap();
+        assert_ne!(sealed, b"key material");
+        assert_eq!(Dpapi.unprotect(&sealed).unwrap(), b"key material");
+    }
+}

@@ -1,0 +1,321 @@
+mod commands;
+mod crypto;
+mod error;
+mod history;
+mod platform;
+mod settings;
+mod store;
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use crate::{
+    crypto::Vault,
+    error::{Error, Result},
+    history::History,
+    platform::WindowHandle,
+    settings::{CaptureFilter, Settings},
+    store::Store,
+};
+
+pub const POPUP: &str = "popup";
+pub const SETTINGS: &str = "settings";
+/// Emitted to all windows whenever the history changes.
+pub const EV_HISTORY_CHANGED: &str = "history-changed";
+/// Emitted to the popup each time it is shown, so it can reset its state.
+pub const EV_POPUP_SHOWN: &str = "popup-shown";
+
+pub struct AppState {
+    pub history: Mutex<History>,
+    pub settings: Mutex<Settings>,
+    pub filter: Mutex<CaptureFilter>,
+    pub paused: AtomicBool,
+    /// The window that was active when the popup opened; paste goes there.
+    pub prev_window: Mutex<Option<WindowHandle>>,
+    pub settings_path: PathBuf,
+    /// The tray's "Pause recording" item, kept in step with `paused`.
+    pub pause_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+}
+
+pub fn set_paused(app: &AppHandle, paused: bool) {
+    let state = app.state::<AppState>();
+    state.paused.store(paused, Ordering::Relaxed);
+    if let Some(item) = state.pause_item.lock().unwrap().as_ref() {
+        let _ = item.set_checked(paused);
+    }
+    let _ = app.emit(EV_HISTORY_CHANGED, ());
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn on_copy(app: &AppHandle, c: platform::Captured) {
+    let state = app.state::<AppState>();
+    if state.paused.load(Ordering::Relaxed) {
+        return;
+    }
+    if !state.filter.lock().unwrap().allows(&c.text, c.source.as_deref()) {
+        return;
+    }
+    let (max_items, max_age) = {
+        let s = state.settings.lock().unwrap();
+        (s.max_items, s.max_age_days)
+    };
+    let now = now_ms();
+    let mut history = state.history.lock().unwrap();
+    if let Err(e) = history.capture(&c.text, c.source.as_deref(), now) {
+        eprintln!("clipmem: could not save copy: {e}");
+        return;
+    }
+    if let Err(e) = history.enforce_retention(max_items, max_age, now) {
+        eprintln!("clipmem: retention failed: {e}");
+    }
+    drop(history);
+    let _ = app.emit(EV_HISTORY_CHANGED, ());
+}
+
+/// Shows the popup next to the mouse cursor, or hides it if already visible.
+pub fn toggle_popup(app: &AppHandle, remember_foreground: bool) {
+    let Some(win) = app.get_webview_window(POPUP) else { return };
+    if win.is_visible().unwrap_or(false) {
+        let _ = win.hide();
+        return;
+    }
+    let target = if remember_foreground {
+        platform::foreground_window().filter(|w| !platform::is_own_window(*w))
+    } else {
+        None
+    };
+    *app.state::<AppState>().prev_window.lock().unwrap() = target;
+
+    if let Ok(cursor) = app.cursor_position() {
+        if let (Ok(Some(monitor)), Ok(size)) =
+            (app.monitor_from_point(cursor.x, cursor.y), win.outer_size())
+        {
+            let area = monitor.work_area();
+            let (ax, ay) = (area.position.x, area.position.y);
+            let (aw, ah) = (area.size.width as i32, area.size.height as i32);
+            let (w, h) = (size.width as i32, size.height as i32);
+            let x = (cursor.x as i32 + 12).min(ax + aw - w).max(ax);
+            // Open above the cursor if there is no room below it.
+            let mut y = cursor.y as i32 + 12;
+            if y + h > ay + ah {
+                y = cursor.y as i32 - h - 12;
+            }
+            let y = y.min(ay + ah - h).max(ay);
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = win.emit(EV_POPUP_SHOWN, ());
+}
+
+pub fn open_settings_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(SETTINGS) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
+        .title("clipmem settings")
+        .inner_size(620.0, 720.0)
+        .min_inner_size(480.0, 480.0)
+        .center()
+        .build();
+    if let Err(e) = built {
+        eprintln!("clipmem: cannot open settings: {e}");
+    }
+}
+
+/// Replaces the registered global shortcut. On failure the old one is restored.
+pub fn apply_shortcut(app: &AppHandle, new: &str, old: Option<&str>) -> Result<()> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    if let Err(e) = gs.register(new) {
+        if let Some(old) = old {
+            let _ = gs.register(old);
+        }
+        return Err(Error::Invalid(format!(
+            "cannot use shortcut `{new}`: {e}. It may be taken by another app."
+        )));
+    }
+    Ok(())
+}
+
+pub fn apply_autostart(app: &AppHandle, enabled: bool) -> Result<()> {
+    let al = app.autolaunch();
+    let current = al.is_enabled().unwrap_or(false);
+    let r = match (enabled, current) {
+        (true, false) => al.enable(),
+        (false, true) => al.disable(),
+        _ => Ok(()),
+    };
+    r.map_err(|e| Error::Invalid(format!("cannot change start at login: {e}")))
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open history", true, None::<&str>)?;
+    let pause = CheckMenuItem::with_id(app, "pause", "Pause recording", true, false, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit clipmem", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &pause, &settings, &sep, &quit])?;
+
+    let pause_item = pause.clone();
+    *app.state::<AppState>().pause_item.lock().unwrap() = Some(pause.clone());
+    TrayIconBuilder::with_id("main")
+        .icon(app.default_window_icon().cloned().expect("bundle icon"))
+        .tooltip("clipmem: clipboard history")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "open" => toggle_popup(app, false),
+            // The menu has already flipped the check mark.
+            "pause" => set_paused(app, pause_item.is_checked().unwrap_or(false)),
+            "settings" => open_settings_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                toggle_popup(tray.app_handle(), false);
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+    let dir = app.path().app_data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let settings_path = dir.join("settings.json");
+    let first_run = !settings_path.exists();
+
+    let settings = Settings::load(&settings_path);
+    let filter = CaptureFilter::new(&settings).or_else(|_| CaptureFilter::new(&Settings::default()))?;
+    let vault = Vault::load_or_create(&dir.join("key.bin"), platform::protector().as_ref())?;
+    let store = Store::open(&dir.join("history.db"), vault)?;
+    let mut history = History::new(store)?;
+    history.enforce_retention(settings.max_items, settings.max_age_days, now_ms())?;
+
+    if first_run {
+        settings.save(&settings_path)?;
+    }
+    let shortcut = settings.shortcut.clone();
+    let start_at_login = settings.start_at_login;
+    app.manage(AppState {
+        history: Mutex::new(history),
+        settings: Mutex::new(settings),
+        filter: Mutex::new(filter),
+        paused: AtomicBool::new(false),
+        prev_window: Mutex::new(None),
+        settings_path,
+        pause_item: Mutex::new(None),
+    });
+
+    build_tray(&handle)?;
+
+    let shortcut_ok = apply_shortcut(&handle, &shortcut, None);
+    if let Err(e) = &shortcut_ok {
+        eprintln!("clipmem: {e}");
+    }
+    let _ = apply_autostart(&handle, start_at_login);
+
+    let watcher_app = handle.clone();
+    platform::start_watcher(move |c| on_copy(&watcher_app, c))?;
+
+    if let Some(popup) = app.get_webview_window(POPUP) {
+        let p = popup.clone();
+        popup.on_window_event(move |e| match e {
+            WindowEvent::Focused(false) => {
+                let _ = p.hide();
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                let _ = p.hide();
+            }
+            _ => {}
+        });
+    }
+
+    // Show settings on first run (so the shortcut is discoverable) or when
+    // the shortcut could not be registered; stay in the tray otherwise.
+    let background = std::env::args().any(|a| a == "--background");
+    if (first_run || shortcut_ok.is_err()) && !background {
+        open_settings_window(&handle);
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        // Must be first: a second launch just opens the existing instance.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            open_settings_window(app);
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_popup(app, true);
+                    }
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
+        .setup(setup)
+        .invoke_handler(tauri::generate_handler![
+            commands::list_items,
+            commands::item_text,
+            commands::activate_item,
+            commands::set_pinned,
+            commands::delete_item,
+            commands::update_item,
+            commands::clear_history,
+            commands::get_settings,
+            commands::save_settings,
+            commands::get_status,
+            commands::set_paused,
+            commands::hide_popup,
+            commands::open_settings,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building clipmem")
+        .run(|_app, event| {
+            // Closing the settings window must not quit the tray app.
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                api.prevent_exit();
+            }
+        });
+}

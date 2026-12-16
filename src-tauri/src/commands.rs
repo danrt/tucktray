@@ -1,0 +1,151 @@
+//! Commands invoked by the web UI.
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+use crate::{
+    AppState, EV_HISTORY_CHANGED, POPUP, apply_autostart, apply_shortcut,
+    error::Result,
+    history::ItemView,
+    now_ms, open_settings_window, platform,
+    settings::{CaptureFilter, Settings},
+};
+
+/// The popup never needs more rows than this; pinned rows are always included.
+const LIST_LIMIT: usize = 300;
+
+fn changed(app: &AppHandle) {
+    let _ = app.emit(EV_HISTORY_CHANGED, ());
+}
+
+#[tauri::command]
+pub fn list_items(state: State<AppState>, query: String) -> Vec<ItemView> {
+    state.history.lock().unwrap().search(&query, LIST_LIMIT)
+}
+
+#[tauri::command]
+pub fn item_text(state: State<AppState>, id: i64) -> Result<String> {
+    Ok(state.history.lock().unwrap().get(id)?.text.clone())
+}
+
+/// Makes an item the current clipboard content, closes the popup and,
+/// when `paste` is set and enabled in settings, pastes into the previous window.
+#[tauri::command]
+pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: bool) -> Result<()> {
+    let text = state.history.lock().unwrap().get(id)?.text.clone();
+    platform::set_clipboard_text(&text)?;
+    state.history.lock().unwrap().use_item(id, now_ms())?;
+
+    let target = state.prev_window.lock().unwrap().take();
+    let paste = paste && state.settings.lock().unwrap().paste_on_select;
+    if let Some(w) = app.get_webview_window(POPUP) {
+        let _ = w.hide();
+    }
+    changed(&app);
+    if let (true, Some(target)) = (paste, target) {
+        std::thread::spawn(move || {
+            if let Err(e) = platform::paste_into(target) {
+                eprintln!("clipmem: paste failed: {e}");
+            }
+        });
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_pinned(app: AppHandle, state: State<AppState>, id: i64, pinned: bool) -> Result<()> {
+    state.history.lock().unwrap().set_pinned(id, pinned)?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_item(app: AppHandle, state: State<AppState>, id: i64) -> Result<()> {
+    state.history.lock().unwrap().delete(id)?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_item(app: AppHandle, state: State<AppState>, id: i64, text: String) -> Result<()> {
+    state.history.lock().unwrap().update_text(id, &text)?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_history(app: AppHandle, state: State<AppState>, keep_pinned: bool) -> Result<()> {
+    state.history.lock().unwrap().clear(keep_pinned)?;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<AppState>) -> Settings {
+    state.settings.lock().unwrap().clone()
+}
+
+/// Validates and applies new settings; returns them as stored.
+#[tauri::command]
+pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<Settings> {
+    let new = settings.validated()?;
+    let old = state.settings.lock().unwrap().clone();
+
+    let registered = app.global_shortcut().is_registered(new.shortcut.as_str());
+    if new.shortcut != old.shortcut || !registered {
+        apply_shortcut(&app, &new.shortcut, Some(&old.shortcut))?;
+    }
+    if new.start_at_login != old.start_at_login {
+        apply_autostart(&app, new.start_at_login)?;
+    }
+    let filter = CaptureFilter::new(&new)?;
+    new.save(&state.settings_path)?;
+    *state.filter.lock().unwrap() = filter;
+    *state.settings.lock().unwrap() = new.clone();
+
+    state
+        .history
+        .lock()
+        .unwrap()
+        .enforce_retention(new.max_items, new.max_age_days, now_ms())?;
+    changed(&app);
+    Ok(new)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    paused: bool,
+    count: usize,
+    shortcut: String,
+    paste_on_select: bool,
+}
+
+#[tauri::command]
+pub fn get_status(state: State<AppState>) -> Status {
+    let s = state.settings.lock().unwrap();
+    Status {
+        paused: state.paused.load(std::sync::atomic::Ordering::Relaxed),
+        count: state.history.lock().unwrap().len(),
+        shortcut: s.shortcut.clone(),
+        paste_on_select: s.paste_on_select,
+    }
+}
+
+#[tauri::command]
+pub fn set_paused(app: AppHandle, paused: bool) {
+    crate::set_paused(&app, paused);
+}
+
+#[tauri::command]
+pub fn hide_popup(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(POPUP) {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+pub fn open_settings(app: AppHandle) {
+    open_settings_window(&app);
+}

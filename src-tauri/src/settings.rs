@@ -1,0 +1,171 @@
+//! User settings, persisted as JSON next to the database.
+
+use std::{collections::HashSet, fs, path::Path};
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    /// Global shortcut in Tauri accelerator syntax, e.g. `Ctrl+Shift+V`.
+    pub shortcut: String,
+    /// After choosing an item, send Ctrl+V to the window that was active.
+    pub paste_on_select: bool,
+    /// Unpinned entries kept; older ones are dropped. Pinned entries never count.
+    pub max_items: usize,
+    /// Drop unpinned entries older than this many days; 0 keeps them forever.
+    pub max_age_days: u32,
+    /// Copies larger than this are not recorded.
+    pub max_text_kb: usize,
+    /// Executable names (e.g. `KeePassXC.exe`) whose copies are never recorded.
+    pub ignore_apps: Vec<String>,
+    /// Regular expressions; text matching any of them is never recorded.
+    pub ignore_patterns: Vec<String>,
+    pub start_at_login: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            shortcut: "Ctrl+Shift+V".into(),
+            paste_on_select: true,
+            max_items: 1000,
+            max_age_days: 0,
+            max_text_kb: 1024,
+            ignore_apps: [
+                "1Password.exe",
+                "Bitwarden.exe",
+                "KeePass.exe",
+                "KeePassXC.exe",
+                "Dashlane.exe",
+            ]
+            .map(String::from)
+            .to_vec(),
+            ignore_patterns: Vec::new(),
+            start_at_login: false,
+        }
+    }
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Settings {
+        match fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                eprintln!("clipmem: settings file is invalid ({e}); using defaults");
+                Settings::default()
+            }),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(|e| Error::Invalid(e.to_string()))?;
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Checks values and trims list entries. Returns the cleaned settings.
+    pub fn validated(mut self) -> Result<Settings> {
+        self.shortcut = self.shortcut.trim().to_string();
+        if self.shortcut.is_empty() {
+            return Err(Error::Invalid("the shortcut cannot be empty".into()));
+        }
+        if !(10..=100_000).contains(&self.max_items) {
+            return Err(Error::Invalid("history size must be between 10 and 100000".into()));
+        }
+        if !(1..=10_240).contains(&self.max_text_kb) {
+            return Err(Error::Invalid("maximum item size must be between 1 and 10240 KB".into()));
+        }
+        let clean = |v: Vec<String>| -> Vec<String> {
+            v.into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        self.ignore_apps = clean(self.ignore_apps);
+        self.ignore_patterns = clean(self.ignore_patterns);
+        CaptureFilter::new(&self)?;
+        Ok(self)
+    }
+}
+
+/// Decides whether a copy should be recorded.
+pub struct CaptureFilter {
+    apps: HashSet<String>,
+    patterns: Vec<Regex>,
+    max_bytes: usize,
+}
+
+impl CaptureFilter {
+    pub fn new(s: &Settings) -> Result<Self> {
+        let patterns = s
+            .ignore_patterns
+            .iter()
+            .map(|p| {
+                Regex::new(p).map_err(|e| Error::Invalid(format!("invalid pattern `{p}`: {e}")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            apps: s.ignore_apps.iter().map(|a| a.to_lowercase()).collect(),
+            patterns,
+            max_bytes: s.max_text_kb * 1024,
+        })
+    }
+
+    pub fn allows(&self, text: &str, source: Option<&str>) -> bool {
+        if text.trim().is_empty() || text.len() > self.max_bytes {
+            return false;
+        }
+        if let Some(src) = source {
+            if self.apps.contains(&src.to_lowercase()) {
+                return false;
+            }
+        }
+        !self.patterns.iter().any(|r| r.is_match(text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_rules() {
+        let s = Settings {
+            ignore_patterns: vec![r"^sk-[A-Za-z0-9]{20,}$".into()],
+            max_text_kb: 1,
+            ..Settings::default()
+        };
+        let f = CaptureFilter::new(&s).unwrap();
+        assert!(f.allows("hello", Some("notepad.exe")));
+        assert!(!f.allows("   \n", None));
+        assert!(!f.allows("hello", Some("keepassxc.EXE")));
+        assert!(!f.allows("sk-abcdefghijklmnopqrstuvwxyz", None));
+        assert!(!f.allows(&"x".repeat(2000), None));
+    }
+
+    #[test]
+    fn validation() {
+        let bad = Settings { ignore_patterns: vec!["(".into()], ..Settings::default() };
+        assert!(bad.validated().is_err());
+        let s = Settings { ignore_apps: vec!["  a.exe ".into(), "".into()], ..Settings::default() }
+            .validated()
+            .unwrap();
+        assert_eq!(s.ignore_apps, vec!["a.exe"]);
+    }
+
+    #[test]
+    fn missing_fields_use_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"maxItems": 50}"#).unwrap();
+        assert_eq!(s.max_items, 50);
+        assert_eq!(s.shortcut, "Ctrl+Shift+V");
+    }
+}
