@@ -1,0 +1,350 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { api, message, type Settings } from "./api";
+
+  let saved = $state<Settings | null>(null);
+  let form = $state<Settings | null>(null);
+  let apps = $state("");
+  let patterns = $state("");
+  let recording = $state(false);
+  let notice = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+  let count = $state(0);
+  let keepPinned = $state(true);
+  let confirmClear = $state(false);
+
+  function fill(s: Settings) {
+    saved = s;
+    form = structuredClone(s);
+    apps = s.ignoreApps.join("\n");
+    patterns = s.ignorePatterns.join("\n");
+  }
+
+  const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+  const current = $derived(
+    form && { ...form, ignoreApps: lines(apps), ignorePatterns: lines(patterns) },
+  );
+  const dirty = $derived(JSON.stringify(current) !== JSON.stringify(saved));
+
+  onMount(async () => {
+    fill(await api.getSettings());
+    count = (await api.status()).count;
+  });
+
+  async function save() {
+    if (!current) return;
+    try {
+      fill(await api.saveSettings(current));
+      notice = { kind: "ok", text: "Settings saved." };
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+  }
+
+  const MODIFIERS = new Set(["Control", "Shift", "Alt", "Meta"]);
+
+  function keyName(code: string): string {
+    if (code.startsWith("Key")) return code.slice(3);
+    if (code.startsWith("Digit")) return code.slice(5);
+    return code;
+  }
+
+  function record(e: KeyboardEvent) {
+    if (!recording || !form) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      recording = false;
+      return;
+    }
+    if (MODIFIERS.has(e.key)) return;
+    const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
+    const isFn = /^F\d{1,2}$/.test(e.code);
+    if (!mods.length && !isFn) {
+      notice = { kind: "error", text: "Use at least one of Ctrl, Alt, Shift or Win with the key, or a function key." };
+      return;
+    }
+    form.shortcut = [...mods, keyName(e.code)].join("+");
+    recording = false;
+    notice = null;
+  }
+
+  async function clear() {
+    if (!confirmClear) {
+      confirmClear = true;
+      return;
+    }
+    try {
+      await api.clear(keepPinned);
+      count = (await api.status()).count;
+      notice = { kind: "ok", text: keepPinned ? "History cleared. Pinned items were kept." : "History cleared." };
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+    confirmClear = false;
+  }
+</script>
+
+<svelte:window onkeydown={record} />
+
+{#if form}
+  <div class="page">
+    <h1>clipmem settings</h1>
+    <p class="lede">Your history stays on this computer, encrypted with a key tied to your Windows account. Nothing is ever sent over the network.</p>
+
+    <section>
+      <h2>Opening the history</h2>
+      <div class="field">
+        <div>
+          <span class="label">Shortcut</span>
+          <p class="help">Press this anywhere to open the history next to your mouse pointer.</p>
+        </div>
+        <button class="shortcut" class:recording onclick={() => (recording = !recording)} aria-live="polite">
+          {recording ? "Press the new shortcut…" : form.shortcut.split("+").join(" + ")}
+        </button>
+      </div>
+      <label class="field">
+        <div>
+          <span class="label">Paste after choosing an item</span>
+          <p class="help">When off, choosing an item only copies it. <kbd>Shift</kbd> <kbd>Enter</kbd> always copies only.</p>
+        </div>
+        <input type="checkbox" class="switch" bind:checked={form.pasteOnSelect} />
+      </label>
+      <label class="field">
+        <span class="label">Start clipmem when I sign in</span>
+        <input type="checkbox" class="switch" bind:checked={form.startAtLogin} />
+      </label>
+    </section>
+
+    <section>
+      <h2>What to keep</h2>
+      <label class="field">
+        <div>
+          <span class="label">Items to keep</span>
+          <p class="help">The oldest unpinned items are removed beyond this number. Pinned items are always kept.</p>
+        </div>
+        <input type="number" min="10" max="100000" step="10" bind:value={form.maxItems} />
+      </label>
+      <label class="field">
+        <div>
+          <span class="label">Remove items unused for</span>
+          <p class="help">In days. Use 0 to keep items until the limit above is reached.</p>
+        </div>
+        <input type="number" min="0" max="3650" bind:value={form.maxAgeDays} />
+      </label>
+      <label class="field">
+        <div>
+          <span class="label">Largest item to record</span>
+          <p class="help">In KB. Larger copies are ignored.</p>
+        </div>
+        <input type="number" min="1" max="10240" bind:value={form.maxTextKb} />
+      </label>
+    </section>
+
+    <section>
+      <h2>Privacy</h2>
+      <p class="help block">Copies that apps mark as private, such as passwords from most password managers, are never recorded. You can also exclude apps and text yourself.</p>
+      <label class="stack">
+        <span class="label">Never record copies from these apps</span>
+        <span class="help">One program file name per line, for example <code>KeePassXC.exe</code>.</span>
+        <textarea rows="5" spellcheck="false" bind:value={apps}></textarea>
+      </label>
+      <label class="stack">
+        <span class="label">Never record text matching</span>
+        <span class="help">One regular expression per line, for example <code>^sk-[A-Za-z0-9]{"{"}20,{"}"}$</code> for API keys.</span>
+        <textarea rows="4" spellcheck="false" bind:value={patterns}></textarea>
+      </label>
+    </section>
+
+    <section>
+      <h2>Clear history</h2>
+      <div class="field">
+        <div>
+          <p class="help">{count.toLocaleString()} {count === 1 ? "item is" : "items are"} stored. Clearing removes them from disk permanently.</p>
+          <label class="check"><input type="checkbox" bind:checked={keepPinned} /> Keep pinned items</label>
+        </div>
+        <button class="danger" onclick={clear} onblur={() => (confirmClear = false)}>
+          {confirmClear ? "Click again to clear" : "Clear history"}
+        </button>
+      </div>
+    </section>
+
+    <div class="bar">
+      {#if notice}
+        <span class={notice.kind} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</span>
+      {/if}
+      <button class="ghost" disabled={!dirty} onclick={() => saved && fill(saved)}>Discard changes</button>
+      <button class="primary" disabled={!dirty} onclick={save}>Save changes</button>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .page {
+    max-width: 620px;
+    margin: 0 auto;
+    padding: 24px 28px 88px;
+  }
+  h1 {
+    margin: 0 0 6px;
+    font: 600 24px/1.2 var(--ui-display);
+  }
+  .lede {
+    margin: 0 0 20px;
+    color: var(--muted);
+    max-width: 60ch;
+  }
+  section {
+    padding: 4px 18px;
+    margin-bottom: 14px;
+    background: var(--surface);
+    border: 1px solid var(--faint);
+    border-radius: 8px;
+  }
+  h2 {
+    margin: 12px 0 2px;
+    font: 600 15px/1.3 var(--ui-display);
+  }
+  .field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--faint);
+  }
+  .field:last-child {
+    border-bottom: 0;
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 0;
+  }
+  .label {
+    font-weight: 500;
+  }
+  .help {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .help.block {
+    margin: 8px 0 0;
+  }
+  code {
+    font: 12px var(--mono);
+  }
+  input[type="number"] {
+    width: 96px;
+    padding: 4px 8px;
+    border: 1px solid var(--faint);
+    border-radius: 5px;
+    background: var(--bg);
+    text-align: right;
+  }
+  textarea {
+    margin-top: 4px;
+    padding: 8px 10px;
+    border: 1px solid var(--faint);
+    border-radius: 5px;
+    background: var(--bg);
+    font: 13px/1.5 var(--mono);
+    resize: vertical;
+  }
+  .switch {
+    appearance: none;
+    flex: none;
+    width: 40px;
+    height: 20px;
+    margin: 0;
+    border: 1px solid var(--muted);
+    border-radius: 999px;
+    background: transparent;
+    position: relative;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 0.15s;
+  }
+  .switch:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .switch:checked::after {
+    background: var(--surface);
+    transform: translateX(20px);
+  }
+  .check {
+    display: inline-flex;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 13px;
+  }
+  button {
+    border-radius: 6px;
+    padding: 6px 14px;
+    cursor: pointer;
+    border: 1px solid var(--faint);
+    background: var(--bg);
+    white-space: nowrap;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .shortcut {
+    min-width: 170px;
+    font-weight: 600;
+  }
+  .shortcut.recording {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .danger {
+    color: var(--danger);
+  }
+  .bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 28px;
+    background: var(--surface);
+    border-top: 1px solid var(--faint);
+  }
+  .bar > span {
+    margin-right: auto;
+    font-size: 13px;
+  }
+  .bar .ok {
+    color: var(--accent);
+  }
+  .bar .error {
+    color: var(--danger);
+  }
+  .primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--surface);
+    font-weight: 600;
+  }
+  .ghost {
+    background: transparent;
+  }
+</style>

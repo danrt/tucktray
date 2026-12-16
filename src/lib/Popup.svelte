@@ -1,0 +1,597 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
+  import { api, appName, highlight, message, relativeTime, type Item, type Status } from "./api";
+
+  const PREVIEW_LIMIT = 20_000;
+
+  let query = $state("");
+  let items = $state<Item[]>([]);
+  let selected = $state(0);
+  let fullText = $state<string | null>(null);
+  let editing = $state(false);
+  let draft = $state("");
+  let status = $state<Status | null>(null);
+  let error = $state<string | null>(null);
+  let now = $state(Date.now());
+
+  let searchEl: HTMLInputElement;
+  let editorEl = $state<HTMLTextAreaElement>();
+  let rowEls: HTMLElement[] = $state([]);
+
+  const current = $derived(items[selected] ?? null);
+  const pinnedCount = $derived(items.filter((i) => i.pinned).length);
+  const pasteVerb = $derived(status?.pasteOnSelect === false ? "Copy" : "Paste");
+
+  let loadSeq = 0;
+  /** Reloads the list. The selection follows the same item when it is still listed. */
+  async function load(follow = true) {
+    const seq = ++loadSeq;
+    const keepId = follow ? items[selected]?.id : undefined;
+    try {
+      const [list, st] = await Promise.all([api.listItems(query), api.status()]);
+      if (seq !== loadSeq) return; // a newer search already answered
+      items = list;
+      status = st;
+      const kept = keepId === undefined ? -1 : items.findIndex((i) => i.id === keepId);
+      if (kept >= 0) selected = kept;
+      if (selected >= items.length) selected = Math.max(0, items.length - 1);
+      now = Date.now();
+      await loadPreview();
+    } catch (e) {
+      error = message(e);
+    }
+  }
+
+  let previewSeq = 0;
+  async function loadPreview() {
+    const seq = ++previewSeq;
+    const item = items[selected];
+    if (!item) {
+      fullText = null;
+      return;
+    }
+    const text = await api.itemText(item.id).catch(() => null);
+    if (seq === previewSeq) fullText = text;
+  }
+
+  function move(delta: number) {
+    if (!items.length) return;
+    selected = Math.min(items.length - 1, Math.max(0, selected + delta));
+    loadPreview();
+  }
+
+  $effect(() => {
+    rowEls[selected]?.scrollIntoView({ block: "nearest" });
+  });
+
+  async function run(action: () => Promise<unknown>) {
+    error = null;
+    try {
+      await action();
+    } catch (e) {
+      error = message(e);
+    }
+  }
+
+  const activate = (item: Item | null, paste: boolean) =>
+    item && run(() => api.activate(item.id, paste));
+  const togglePin = (item: Item | null) =>
+    item && run(() => api.setPinned(item.id, !item.pinned));
+  const remove = (item: Item | null) => item && run(() => api.remove(item.id));
+
+  async function startEdit() {
+    if (!current) return;
+    draft = fullText ?? (await api.itemText(current.id));
+    editing = true;
+    await tick();
+    editorEl?.focus();
+  }
+
+  async function saveEdit() {
+    if (!current) return;
+    const id = current.id;
+    await run(async () => {
+      await api.update(id, draft);
+      editing = false;
+    });
+    await tick();
+    searchEl.focus();
+  }
+
+  function cancelEdit() {
+    editing = false;
+    tick().then(() => searchEl.focus());
+  }
+
+  function reset() {
+    query = "";
+    selected = 0;
+    editing = false;
+    error = null;
+    load(false);
+    tick().then(() => searchEl?.focus());
+  }
+
+  function onKey(e: KeyboardEvent) {
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (editing) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cancelEdit();
+      } else if (e.key === "Enter" && ctrl) {
+        e.preventDefault();
+        saveEdit();
+      }
+      return;
+    }
+    if (ctrl && /^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      activate(items[Number(e.key) - 1] ?? null, true);
+      return;
+    }
+    switch (true) {
+      case e.key === "ArrowDown":
+        e.preventDefault();
+        move(1);
+        break;
+      case e.key === "ArrowUp":
+        e.preventDefault();
+        move(-1);
+        break;
+      case e.key === "PageDown":
+        e.preventDefault();
+        move(8);
+        break;
+      case e.key === "PageUp":
+        e.preventDefault();
+        move(-8);
+        break;
+      case e.key === "Enter":
+        e.preventDefault();
+        activate(current, !e.shiftKey);
+        break;
+      case ctrl && e.key.toLowerCase() === "p":
+        e.preventDefault();
+        togglePin(current);
+        break;
+      case (ctrl && e.key.toLowerCase() === "e") || e.key === "F2":
+        e.preventDefault();
+        startEdit();
+        break;
+      case ctrl && e.key === ",":
+        e.preventDefault();
+        api.openSettings();
+        break;
+      // Delete only acts on the list when it would do nothing in the search box.
+      case e.key === "Delete" && searchEl.selectionStart === query.length:
+        e.preventDefault();
+        remove(current);
+        break;
+      case e.key === "Escape":
+        e.preventDefault();
+        if (query) {
+          query = "";
+          selected = 0;
+          load(false);
+        } else {
+          api.hidePopup();
+        }
+        break;
+    }
+  }
+
+  onMount(() => {
+    const unlisten = [listen("history-changed", () => load()), listen("popup-shown", reset)];
+    reset();
+    return () => unlisten.forEach((p) => p.then((f) => f()));
+  });
+
+  /** Splits text into numbered lines with tabs and trailing spaces made visible. */
+  function previewLines(text: string) {
+    const clipped = text.length > PREVIEW_LIMIT ? text.slice(0, PREVIEW_LIMIT) : text;
+    return clipped.split(/\r\n|\r|\n/).map((line) => {
+      const trimmed = line.replace(/[ \t]+$/, "");
+      return { body: trimmed, trailing: line.slice(trimmed.length) };
+    });
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="popup">
+  <header>
+    <svg class="glass" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    </svg>
+    <input
+      bind:this={searchEl}
+      bind:value={query}
+      oninput={() => {
+        selected = 0;
+        load(false);
+      }}
+      placeholder="Search clipboard history"
+      spellcheck="false"
+      autocomplete="off"
+      aria-label="Search clipboard history"
+      aria-controls="history-list"
+      disabled={editing}
+    />
+    {#if status?.paused}
+      <button class="paused" onclick={() => run(() => api.setPaused(false))}>
+        Recording paused: resume
+      </button>
+    {:else if status}
+      <span class="count">{status.count} {status.count === 1 ? "item" : "items"}</span>
+    {/if}
+    <button class="icon" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => api.openSettings()}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d="M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Zm5.6 3.3.9.7-1.2 2.1-1.1-.4a5 5 0 0 1-1.3.8L10.7 13H8.3l-.2-1.1a5 5 0 0 1-1.3-.8l-1.1.4-1.2-2.1.9-.7a5 5 0 0 1 0-1.6l-.9-.7 1.2-2.1 1.1.4a5 5 0 0 1 1.3-.8L8.3 3h2.4l.2 1.1a5 5 0 0 1 1.3.8l1.1-.4 1.2 2.1-.9.7a5 5 0 0 1 0 1.6Z"
+          transform="translate(-1.5 0)"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.1"
+        />
+      </svg>
+    </button>
+  </header>
+
+  <main>
+    <ul id="history-list" class="list" role="listbox" aria-label="Clipboard history">
+      {#each items as item, i (item.id)}
+        {#if i === 0 && item.pinned}
+          <li class="group" role="presentation">Pinned</li>
+        {:else if i === pinnedCount && pinnedCount > 0}
+          <li class="group" role="presentation">Recent</li>
+        {/if}
+        <!-- Keyboard access is handled by the search box (listbox pattern), so rows only need pointer events. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li
+          bind:this={rowEls[i]}
+          class="row"
+          class:selected={i === selected}
+          role="option"
+          aria-selected={i === selected}
+          onclick={() => {
+            selected = i;
+            loadPreview();
+            searchEl.focus();
+          }}
+          ondblclick={() => activate(item, true)}
+        >
+          <span class="text">
+            {#if item.pinned}<svg class="pin" viewBox="0 0 16 16" aria-label="Pinned"><path d="M10 2 14 6l-2 1-2.5 2.5L9 13 3 7l3.5-.5L9 4l1-2ZM5 11l-3 3" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg>{/if}
+            {#each highlight(item.preview, query) as seg}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
+          </span>
+          <span class="meta">
+            {#if i < 9}<kbd class="quick">Ctrl {i + 1}</kbd>{/if}
+            {#if appName(item.source)}<span>{appName(item.source)}</span>{/if}
+            <span>{relativeTime(item.lastUsedAt, now)}</span>
+          </span>
+        </li>
+      {/each}
+    </ul>
+
+    <section class="preview" aria-label="Selected item">
+      {#if !items.length}
+        <div class="empty">
+          {#if query}
+            <p>No items contain “{query}”.</p>
+            <p class="hint">Press <kbd>Esc</kbd> to clear the search.</p>
+          {:else}
+            <p>Nothing copied yet.</p>
+            <p class="hint">Copy any text and it will appear here. Reopen this list with <kbd>{status?.shortcut ?? "your shortcut"}</kbd>.</p>
+          {/if}
+        </div>
+      {:else if editing}
+        <textarea
+          bind:this={editorEl}
+          bind:value={draft}
+          class="editor"
+          spellcheck="false"
+          aria-label="Edit item text"
+        ></textarea>
+        <div class="edit-bar">
+          <span><kbd>Ctrl</kbd> <kbd>Enter</kbd> save</span>
+          <span><kbd>Esc</kbd> cancel</span>
+        </div>
+      {:else if current && fullText !== null}
+        <div class="sheet">
+          <ol class="lines">
+            {#each previewLines(fullText) as line}
+              <li><span class="body">{line.body}</span>{#if line.trailing}<span class="ws" title="Trailing whitespace">{line.trailing.replace(/ /g, "·").replace(/\t/g, "→   ")}</span>{/if}</li>
+            {/each}
+          </ol>
+          {#if fullText.length > PREVIEW_LIMIT}
+            <p class="clipped">Showing the first {PREVIEW_LIMIT.toLocaleString()} of {fullText.length.toLocaleString()} characters.</p>
+          {/if}
+        </div>
+        <div class="facts">
+          <span>{current.chars.toLocaleString()} {current.chars === 1 ? "character" : "characters"}</span>
+          {#if current.lines > 1}<span>{current.lines.toLocaleString()} lines</span>{/if}
+          {#if current.source}<span>from {appName(current.source)}</span>{/if}
+          <span class="actions">
+            <button onclick={() => togglePin(current)}>{current.pinned ? "Unpin" : "Pin"}</button>
+            <button onclick={startEdit}>Edit</button>
+            <button class="danger" onclick={() => remove(current)}>Delete</button>
+          </span>
+        </div>
+      {/if}
+    </section>
+  </main>
+
+  <footer>
+    {#if error}
+      <span class="error" role="alert">{error}</span>
+    {:else}
+      <span><kbd>Enter</kbd> {pasteVerb.toLowerCase()}</span>
+      {#if status?.pasteOnSelect !== false}<span><kbd>Shift</kbd> <kbd>Enter</kbd> copy only</span>{/if}
+      <span><kbd>Ctrl</kbd> <kbd>P</kbd> pin</span>
+      <span><kbd>Ctrl</kbd> <kbd>E</kbd> edit</span>
+      <span><kbd>Del</kbd> delete</span>
+      <span><kbd>Esc</kbd> close</span>
+    {/if}
+  </footer>
+</div>
+
+<style>
+  .popup {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    height: 100vh;
+    background: var(--bg);
+    user-select: none;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px 10px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--faint);
+  }
+  .glass {
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+    flex: none;
+  }
+  header input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    font: 17px/1.3 var(--ui-display);
+    outline: none;
+  }
+  header input::placeholder {
+    color: var(--muted);
+  }
+  .count {
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .paused {
+    border: 0;
+    border-radius: 999px;
+    padding: 2px 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .icon:hover {
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  main {
+    display: grid;
+    grid-template-columns: 54% 46%;
+    min-height: 0;
+  }
+
+  .list {
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    overflow-y: auto;
+    border-right: 1px solid var(--faint);
+  }
+  .group {
+    padding: 8px 16px 2px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 6px 12px 6px 13px;
+    border-left: 3px solid transparent;
+    cursor: default;
+  }
+  .row:hover {
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
+  }
+  .row.selected {
+    background: var(--accent-soft);
+    border-left-color: var(--accent);
+  }
+  .text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .pin {
+    width: 12px;
+    height: 12px;
+    margin-right: 6px;
+    color: var(--accent);
+    vertical-align: -1px;
+  }
+  .meta {
+    display: flex;
+    gap: 8px;
+    flex: none;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .quick {
+    display: none;
+  }
+  .row.selected .quick,
+  .row:hover .quick {
+    display: inline;
+  }
+
+  .preview {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--surface);
+  }
+  .sheet {
+    flex: 1;
+    overflow: auto;
+    padding: 10px 0;
+    user-select: text;
+  }
+  .lines {
+    margin: 0;
+    padding: 0 14px 0 44px;
+    font: 12.5px/1.55 var(--mono);
+    counter-reset: line;
+    list-style: none;
+  }
+  .lines li {
+    position: relative;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+    min-height: 1.55em;
+  }
+  .lines li::before {
+    counter-increment: line;
+    content: counter(line);
+    position: absolute;
+    left: -40px;
+    width: 30px;
+    text-align: right;
+    color: var(--muted);
+    opacity: 0.55;
+    user-select: none;
+  }
+  .ws {
+    color: var(--accent);
+    opacity: 0.7;
+  }
+  .clipped {
+    margin: 10px 14px 0 44px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 8px 12px 8px 14px;
+    border-top: 1px solid var(--faint);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .actions {
+    display: flex;
+    gap: 4px;
+    margin-left: auto;
+  }
+  .actions button {
+    border: 1px solid var(--faint);
+    border-radius: 5px;
+    padding: 1px 9px;
+    background: var(--bg);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .actions button:hover {
+    border-color: var(--muted);
+  }
+  .actions .danger {
+    color: var(--danger);
+  }
+
+  .editor {
+    flex: 1;
+    margin: 0;
+    padding: 10px 14px;
+    border: 0;
+    resize: none;
+    background: var(--surface);
+    font: 12.5px/1.55 var(--mono);
+    outline: none;
+    tab-size: 4;
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  .edit-bar {
+    display: flex;
+    gap: 14px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--faint);
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .empty {
+    margin: auto;
+    max-width: 280px;
+    text-align: center;
+  }
+  .empty p {
+    margin: 0 0 6px;
+  }
+  .empty .hint {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  footer {
+    display: flex;
+    gap: 16px;
+    padding: 7px 16px;
+    border-top: 1px solid var(--faint);
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .error {
+    color: var(--danger);
+    white-space: normal;
+  }
+</style>

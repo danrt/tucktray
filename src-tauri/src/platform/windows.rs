@@ -125,9 +125,12 @@ fn read_capture() -> Option<Captured> {
         return None;
     }
     // Read the owner before opening: the owner window can go away quickly.
+    // Some apps set no owner; the foreground window is then the best guess.
+    // Never attribute a copy to clipmem itself (e.g. settings window in front).
     let source = unsafe { GetClipboardOwner() }
         .ok()
         .or_else(|| Some(unsafe { GetForegroundWindow() }))
+        .filter(|h| !h.0.is_null() && !is_own_window(WindowHandle(h.0 as isize)))
         .and_then(process_name);
 
     let _guard = OpenGuard::open().ok()?;

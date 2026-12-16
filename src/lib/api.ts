@@ -1,0 +1,99 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface Item {
+  id: number;
+  preview: string;
+  pinned: boolean;
+  source: string | null;
+  createdAt: number;
+  lastUsedAt: number;
+  chars: number;
+  lines: number;
+}
+
+export interface Settings {
+  shortcut: string;
+  pasteOnSelect: boolean;
+  maxItems: number;
+  maxAgeDays: number;
+  maxTextKb: number;
+  ignoreApps: string[];
+  ignorePatterns: string[];
+  startAtLogin: boolean;
+}
+
+export interface Status {
+  paused: boolean;
+  count: number;
+  shortcut: string;
+  pasteOnSelect: boolean;
+}
+
+export const api = {
+  listItems: (query: string) => invoke<Item[]>("list_items", { query }),
+  itemText: (id: number) => invoke<string>("item_text", { id }),
+  activate: (id: number, paste: boolean) => invoke<void>("activate_item", { id, paste }),
+  setPinned: (id: number, pinned: boolean) => invoke<void>("set_pinned", { id, pinned }),
+  remove: (id: number) => invoke<void>("delete_item", { id }),
+  update: (id: number, text: string) => invoke<void>("update_item", { id, text }),
+  clear: (keepPinned: boolean) => invoke<void>("clear_history", { keepPinned }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  status: () => invoke<Status>("get_status"),
+  setPaused: (paused: boolean) => invoke<void>("set_paused", { paused }),
+  hidePopup: () => invoke<void>("hide_popup"),
+  openSettings: () => invoke<void>("open_settings"),
+};
+
+/** Turns any thrown value from `invoke` into a readable message. */
+export function message(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+}
+
+/** "notepad.exe" → "notepad" */
+export function appName(source: string | null): string | null {
+  return source ? source.replace(/\.exe$/i, "") : null;
+}
+
+export function relativeTime(ms: number, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  if (s < 45) return "just now";
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  if (d === 1) return "yesterday";
+  if (d < 7) return `${d} days ago`;
+  return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: d > 300 ? "numeric" : undefined });
+}
+
+export interface Segment {
+  text: string;
+  hit: boolean;
+}
+
+/** Splits `text` into plain and matching segments for each query word. */
+export function highlight(text: string, query: string): Segment[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [{ text, hit: false }];
+  const lower = text.toLowerCase();
+  const marks = new Array<boolean>(text.length).fill(false);
+  // toLowerCase can change length for a few scripts; skip highlighting then.
+  if (lower.length !== text.length) return [{ text, hit: false }];
+  for (const w of words) {
+    let i = lower.indexOf(w);
+    while (i !== -1) {
+      marks.fill(true, i, i + w.length);
+      i = lower.indexOf(w, i + w.length);
+    }
+  }
+  const out: Segment[] = [];
+  for (let i = 0; i < text.length; ) {
+    let j = i;
+    while (j < text.length && marks[j] === marks[i]) j++;
+    out.push({ text: text.slice(i, j), hit: marks[i] });
+    i = j;
+  }
+  return out;
+}
