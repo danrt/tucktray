@@ -145,7 +145,12 @@ pub fn hide_popup(app: AppHandle) {
     }
 }
 
+/// Must stay `async`: building a window inside a synchronous command
+/// deadlocks the main thread on Windows (see wry#583).
 #[tauri::command]
-pub fn open_settings(app: AppHandle) {
+pub async fn open_settings(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(POPUP) {
+        let _ = w.hide();
+    }
     open_settings_window(&app);
 }

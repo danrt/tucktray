@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, message, type Settings } from "./api";
 
   let saved = $state<Settings | null>(null);
@@ -50,6 +51,10 @@
   }
 
   function record(e: KeyboardEvent) {
+    if (!recording && e.key === "Escape") {
+      getCurrentWindow().close();
+      return;
+    }
     if (!recording || !form) return;
     e.preventDefault();
     e.stopPropagation();
