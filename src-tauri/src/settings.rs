@@ -25,6 +25,18 @@ pub struct Settings {
     /// Regular expressions; text matching any of them is never recorded.
     pub ignore_patterns: Vec<String>,
     pub start_at_login: bool,
+    /// Where the popup opens.
+    pub popup_position: PopupPosition,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PopupPosition {
+    /// Next to the mouse pointer.
+    #[default]
+    Cursor,
+    /// Where the popup was last shown or dragged to.
+    Last,
 }
 
 impl Default for Settings {
@@ -46,6 +58,7 @@ impl Default for Settings {
             .to_vec(),
             ignore_patterns: Vec::new(),
             start_at_login: false,
+            popup_position: PopupPosition::Cursor,
         }
     }
 }
@@ -167,5 +180,8 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"maxItems": 50}"#).unwrap();
         assert_eq!(s.max_items, 50);
         assert_eq!(s.shortcut, "Ctrl+Shift+V");
+        assert_eq!(s.popup_position, PopupPosition::Cursor);
+        let s: Settings = serde_json::from_str(r#"{"popupPosition": "last"}"#).unwrap();
+        assert_eq!(s.popup_position, PopupPosition::Last);
     }
 }

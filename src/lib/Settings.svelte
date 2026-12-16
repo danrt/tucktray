@@ -102,12 +102,19 @@
       <div class="field">
         <div>
           <span class="label">Shortcut</span>
-          <p class="help">Press this anywhere to open the history next to your mouse pointer.</p>
+          <p class="help">Press this anywhere to open the history.</p>
         </div>
         <button class="shortcut" class:recording onclick={() => (recording = !recording)} aria-live="polite">
           {recording ? "Press the new shortcut…" : form.shortcut.split("+").join(" + ")}
         </button>
       </div>
+      <fieldset class="field">
+        <legend class="label">Open the history</legend>
+        <div class="choices">
+          <label><input type="radio" bind:group={form.popupPosition} value="cursor" /> Next to the mouse pointer</label>
+          <label><input type="radio" bind:group={form.popupPosition} value="last" /> Where I last left it</label>
+        </div>
+      </fieldset>
       <label class="field">
         <div>
           <span class="label">Paste after choosing an item</span>
@@ -289,6 +296,31 @@
   .switch:checked::after {
     background: var(--surface);
     transform: translateX(20px);
+  }
+  fieldset.field {
+    margin: 0;
+    border: 0;
+    border-bottom: 1px solid var(--faint);
+    padding: 12px 0;
+  }
+  fieldset legend {
+    float: left;
+    padding: 0;
+  }
+  .choices {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .choices label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .choices input {
+    accent-color: var(--accent);
+    margin: 0;
   }
   .check {
     display: inline-flex;

@@ -29,7 +29,7 @@ use crate::{
     error::{Error, Result},
     history::History,
     platform::WindowHandle,
-    settings::{CaptureFilter, Settings},
+    settings::{CaptureFilter, PopupPosition, Settings},
     store::Store,
 };
 
@@ -50,6 +50,9 @@ pub struct AppState {
     pub settings_path: PathBuf,
     /// The tray's "Pause recording" item, kept in step with `paused`.
     pub pause_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    /// Last on-screen position of the popup (physical pixels).
+    pub last_popup_pos: Mutex<Option<(i32, i32)>>,
+    pub popup_pos_path: PathBuf,
 }
 
 pub fn set_paused(app: &AppHandle, paused: bool) {
@@ -107,27 +110,71 @@ pub fn toggle_popup(app: &AppHandle, remember_foreground: bool) {
     };
     *app.state::<AppState>().prev_window.lock().unwrap() = target;
 
-    if let Ok(cursor) = app.cursor_position() {
-        if let (Ok(Some(monitor)), Ok(size)) =
-            (app.monitor_from_point(cursor.x, cursor.y), win.outer_size())
-        {
-            let area = monitor.work_area();
-            let (ax, ay) = (area.position.x, area.position.y);
-            let (aw, ah) = (area.size.width as i32, area.size.height as i32);
-            let (w, h) = (size.width as i32, size.height as i32);
-            let x = (cursor.x as i32 + 12).min(ax + aw - w).max(ax);
-            // Open above the cursor if there is no room below it.
-            let mut y = cursor.y as i32 + 12;
-            if y + h > ay + ah {
-                y = cursor.y as i32 - h - 12;
-            }
-            let y = y.min(ay + ah - h).max(ay);
-            let _ = win.set_position(PhysicalPosition::new(x, y));
-        }
-    }
+    place_popup(app, &win);
     let _ = win.show();
     let _ = win.set_focus();
     let _ = win.emit(EV_POPUP_SHOWN, ());
+}
+
+/// Moves the (hidden) popup to where it should open, per the settings.
+fn place_popup(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let state = app.state::<AppState>();
+    let mode = state.settings.lock().unwrap().popup_position;
+    if mode == PopupPosition::Last {
+        let last = *state.last_popup_pos.lock().unwrap();
+        // Only reuse it if that spot is still on a connected screen.
+        if let Some((x, y)) = last.filter(|&(x, y)| on_some_monitor(app, x + 40, y + 20)) {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+            return;
+        }
+    }
+    let Ok(cursor) = app.cursor_position() else { return };
+    let (Ok(Some(monitor)), Ok(size)) = (app.monitor_from_point(cursor.x, cursor.y), win.outer_size())
+    else {
+        return;
+    };
+    let area = monitor.work_area();
+    let (ax, ay) = (area.position.x, area.position.y);
+    let (aw, ah) = (area.size.width as i32, area.size.height as i32);
+    let (w, h) = (size.width as i32, size.height as i32);
+    let x = (cursor.x as i32 + 12).min(ax + aw - w).max(ax);
+    // Open above the cursor if there is no room below it.
+    let mut y = cursor.y as i32 + 12;
+    if y + h > ay + ah {
+        y = cursor.y as i32 - h - 12;
+    }
+    let y = y.min(ay + ah - h).max(ay);
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+fn on_some_monitor(app: &AppHandle, x: i32, y: i32) -> bool {
+    app.available_monitors().unwrap_or_default().iter().any(|m| {
+        let a = m.work_area();
+        x >= a.position.x
+            && y >= a.position.y
+            && x < a.position.x + a.size.width as i32
+            && y < a.position.y + a.size.height as i32
+    })
+}
+
+/// Records where the popup is, so "open where I last left it" can reuse it.
+fn remember_popup_position(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let Ok(pos) = win.outer_position() else { return };
+    let state = app.state::<AppState>();
+    let mut last = state.last_popup_pos.lock().unwrap();
+    if *last == Some((pos.x, pos.y)) {
+        return;
+    }
+    *last = Some((pos.x, pos.y));
+    if let Ok(json) = serde_json::to_vec(&[pos.x, pos.y]) {
+        let _ = std::fs::write(&state.popup_pos_path, json);
+    }
+}
+
+fn load_popup_position(path: &std::path::Path) -> Option<(i32, i32)> {
+    let bytes = std::fs::read(path).ok()?;
+    let [x, y]: [i32; 2] = serde_json::from_slice(&bytes).ok()?;
+    Some((x, y))
 }
 
 pub fn open_settings_window(app: &AppHandle) {
@@ -238,6 +285,8 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
         prev_window: Mutex::new(None),
         settings_path,
         pause_item: Mutex::new(None),
+        last_popup_pos: Mutex::new(load_popup_position(&dir.join("popup-position.json"))),
+        popup_pos_path: dir.join("popup-position.json"),
     });
 
     build_tray(&handle)?;
@@ -253,8 +302,10 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 
     if let Some(popup) = app.get_webview_window(POPUP) {
         let p = popup.clone();
+        let app_for_popup = handle.clone();
         popup.on_window_event(move |e| match e {
             WindowEvent::Focused(false) => {
+                remember_popup_position(&app_for_popup, &p);
                 let _ = p.hide();
             }
             WindowEvent::CloseRequested { api, .. } => {

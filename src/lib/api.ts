@@ -20,6 +20,7 @@ export interface Settings {
   ignoreApps: string[];
   ignorePatterns: string[];
   startAtLogin: boolean;
+  popupPosition: "cursor" | "last";
 }
 
 export interface Status {
