@@ -31,17 +31,36 @@ pub struct ItemView {
 pub struct History {
     store: Store,
     /// Most recently used first.
-    entries: Vec<Entry>,
+    rows: Vec<Row>,
+}
+
+/// An entry plus its precomputed search key (lowercased, whitespace collapsed).
+/// The key has the same number of chars as the collapsed text, so match
+/// positions in it map directly onto the preview.
+struct Row {
+    entry: Entry,
+    key: String,
+}
+
+impl Row {
+    fn new(entry: Entry) -> Self {
+        let key = lower(&collapse(&entry.text));
+        Self { entry, key }
+    }
 }
 
 impl History {
     pub fn new(store: Store) -> Result<Self> {
-        let entries = store.load_all()?;
-        Ok(Self { store, entries })
+        let rows = store.load_all()?.into_iter().map(Row::new).collect();
+        Ok(Self { store, rows })
     }
 
     pub fn get(&self, id: i64) -> Result<&Entry> {
-        self.entries.iter().find(|e| e.id == id).ok_or(Error::NotFound(id))
+        self.rows
+            .iter()
+            .find(|r| r.entry.id == id)
+            .map(|r| &r.entry)
+            .ok_or(Error::NotFound(id))
     }
 
     /// Records a copy. A repeat of existing text moves that entry to the top.
@@ -52,16 +71,16 @@ impl History {
             return Ok(id);
         }
         let id = self.store.insert(text, source, now)?;
-        self.entries.insert(
+        self.rows.insert(
             0,
-            Entry {
+            Row::new(Entry {
                 id,
                 text: text.to_owned(),
                 source: source.map(str::to_owned),
                 pinned: false,
                 created_at: now,
                 last_used_at: now,
-            },
+            }),
         );
         Ok(id)
     }
@@ -70,23 +89,23 @@ impl History {
     pub fn use_item(&mut self, id: i64, now: i64) -> Result<()> {
         let pos = self.position(id)?;
         self.store.touch(id, now)?;
-        let mut e = self.entries.remove(pos);
-        e.last_used_at = now;
-        self.entries.insert(0, e);
+        let mut r = self.rows.remove(pos);
+        r.entry.last_used_at = now;
+        self.rows.insert(0, r);
         Ok(())
     }
 
     pub fn set_pinned(&mut self, id: i64, pinned: bool) -> Result<()> {
         let pos = self.position(id)?;
         self.store.set_pinned(id, pinned)?;
-        self.entries[pos].pinned = pinned;
+        self.rows[pos].entry.pinned = pinned;
         Ok(())
     }
 
     pub fn delete(&mut self, id: i64) -> Result<()> {
         let pos = self.position(id)?;
         self.store.delete(id)?;
-        self.entries.remove(pos);
+        self.rows.remove(pos);
         Ok(())
     }
 
@@ -97,7 +116,7 @@ impl History {
             return Err(Error::Invalid("an item cannot be empty".into()));
         }
         let pos = self.position(id)?;
-        if self.entries[pos].text == text {
+        if self.rows[pos].entry.text == text {
             return Ok(());
         }
         if let Some(other) = self.store.find_by_text(text)? {
@@ -108,15 +127,16 @@ impl History {
             }
         }
         let pos = self.position(id)?;
-        let source = self.entries[pos].source.clone();
-        self.store.update_text(id, text, source.as_deref())?;
-        self.entries[pos].text = text.to_owned();
+        let mut entry = self.rows[pos].entry.clone();
+        self.store.update_text(id, text, entry.source.as_deref())?;
+        entry.text = text.to_owned();
+        self.rows[pos] = Row::new(entry);
         Ok(())
     }
 
     pub fn clear(&mut self, keep_pinned: bool) -> Result<()> {
         self.store.clear(keep_pinned)?;
-        self.entries.retain(|e| keep_pinned && e.pinned);
+        self.rows.retain(|r| keep_pinned && r.entry.pinned);
         Ok(())
     }
 
@@ -126,7 +146,7 @@ impl History {
         let cutoff = (max_age_days > 0).then(|| now - i64::from(max_age_days) * 86_400_000);
         let mut kept = 0usize;
         let mut doomed = Vec::new();
-        for e in &self.entries {
+        for e in self.rows.iter().map(|r| &r.entry) {
             if e.pinned {
                 continue;
             }
@@ -139,7 +159,8 @@ impl History {
         }
         if !doomed.is_empty() {
             self.store.delete_many(&doomed)?;
-            self.entries.retain(|e| !doomed.contains(&e.id));
+            let doomed: std::collections::HashSet<i64> = doomed.iter().copied().collect();
+            self.rows.retain(|r| !doomed.contains(&r.entry.id));
         }
         Ok(doomed.len())
     }
@@ -150,23 +171,23 @@ impl History {
         let tokens: Vec<String> = query.split_whitespace().map(lower).collect();
         let mut pinned = Vec::new();
         let mut rest = Vec::new();
-        for e in &self.entries {
-            if rest.len() >= limit && !e.pinned {
+        for r in &self.rows {
+            if rest.len() >= limit && !r.entry.pinned {
                 continue;
             }
-            let Some(view) = view_if_match(e, &tokens) else { continue };
-            if e.pinned { pinned.push(view) } else { rest.push(view) }
+            let Some(view) = view_if_match(r, &tokens) else { continue };
+            if r.entry.pinned { pinned.push(view) } else { rest.push(view) }
         }
         pinned.extend(rest);
         pinned
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.rows.len()
     }
 
     fn position(&self, id: i64) -> Result<usize> {
-        self.entries.iter().position(|e| e.id == id).ok_or(Error::NotFound(id))
+        self.rows.iter().position(|r| r.entry.id == id).ok_or(Error::NotFound(id))
     }
 }
 
@@ -187,21 +208,22 @@ fn collapse(s: &str) -> String {
     out
 }
 
-fn view_if_match(e: &Entry, tokens: &[String]) -> Option<ItemView> {
-    let flat = collapse(&e.text);
+fn view_if_match(r: &Row, tokens: &[String]) -> Option<ItemView> {
+    // Match against the cached key first; only matches pay for a preview.
+    let mut first: Option<usize> = None;
+    for t in tokens {
+        let byte = r.key.find(t.as_str())?;
+        first = Some(first.map_or(byte, |f| f.min(byte)));
+    }
+    let e = &r.entry;
     let mut start_char = 0;
-    if !tokens.is_empty() {
-        let hay = lower(&flat);
-        let mut first: Option<usize> = None;
-        for t in tokens {
-            let byte = hay.find(t.as_str())?;
-            first = Some(first.map_or(byte, |f| f.min(byte)));
-        }
-        let first_char = hay[..first.unwrap_or(0)].chars().count();
+    if let Some(byte) = first {
+        let first_char = r.key[..byte].chars().count();
         if first_char > PREVIEW_LEAD {
             start_char = first_char - PREVIEW_LEAD / 2;
         }
     }
+    let flat = collapse(&e.text);
     let mut preview: String = flat.chars().skip(start_char).take(PREVIEW_CHARS).collect();
     if start_char > 0 {
         preview.insert(0, '…');
@@ -297,6 +319,61 @@ mod tests {
         assert_eq!(e.text, "two");
         assert!(e.pinned);
         assert!(h.update_text(a, "  ").is_err());
+    }
+
+    /// Timing check at scale. Run with:
+    /// `cargo test --release -- --ignored --nocapture scale`
+    #[test]
+    #[ignore]
+    fn scale_10k_items() {
+        use std::time::Instant;
+        const N: usize = 10_000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h.db");
+        let material = [5u8; 64];
+        {
+            let store = Store::open(&path, Vault::from_material(&material).unwrap()).unwrap();
+            let mut h = History::new(store).unwrap();
+            let t = Instant::now();
+            for i in 0..N {
+                let text = format!(
+                    "item {i}: the quick brown fox jumps over the lazy dog {} {}",
+                    "lorem ipsum dolor sit amet ".repeat(i % 20),
+                    if i % 97 == 0 { "needle" } else { "" }
+                );
+                h.capture(&text, Some("bench.exe"), i as i64).unwrap();
+            }
+            println!("capture {N}:         {:?} total", t.elapsed());
+        }
+        let t = Instant::now();
+        let h = History::new(Store::open(&path, Vault::from_material(&material).unwrap()).unwrap()).unwrap();
+        println!("startup load+decrypt: {:?}", t.elapsed());
+        assert_eq!(h.len(), N);
+        for q in ["", "fox", "needle", "item 9999", "no such text anywhere"] {
+            let t = Instant::now();
+            let n = h.search(q, 300).len();
+            println!("search {q:<22} {:>4} rows in {:?}", n, t.elapsed());
+        }
+    }
+
+    /// Fills a real (DPAPI-keyed) data folder for manual testing:
+    /// `CLIPMEM_SEED_DIR=<dir> cargo test --release -- --ignored seed_data_dir`
+    /// then run the app with `CLIPMEM_DATA_DIR=<dir>`.
+    #[test]
+    #[ignore]
+    fn seed_data_dir() {
+        let Some(dir) = std::env::var_os("CLIPMEM_SEED_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let vault =
+            Vault::load_or_create(&dir.join("key.bin"), crate::platform::protector().as_ref()).unwrap();
+        let mut h = History::new(Store::open(&dir.join("history.db"), vault).unwrap()).unwrap();
+        let n: i64 = std::env::var("CLIPMEM_SEED_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+        let now = crate::now_ms();
+        for i in 0..n {
+            let text = format!("seed item {i}: {}", "sample clipboard text ".repeat((i % 15) as usize + 1));
+            h.capture(&text, Some("seed.exe"), now - (n - i) * 1000).unwrap();
+        }
+        println!("seeded {} items into {}", h.len(), dir.display());
     }
 
     #[test]
