@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- clipmem app icon: two stacked slips (history) on the brand teal. -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#0E6B70"/>
+  <!-- back slip -->
+  <rect x="340" y="196" width="460" height="560" rx="64" fill="#58C2C7"/>
+  <!-- front slip -->
+  <rect x="224" y="300" width="460" height="560" rx="64" fill="#FFFFFF"/>
+  <!-- text lines on the front slip -->
+  <rect x="304" y="420" width="300" height="56" rx="28" fill="#0E6B70"/>
+  <rect x="304" y="540" width="300" height="56" rx="28" fill="#0E6B70"/>
+  <rect x="304" y="660" width="190" height="56" rx="28" fill="#0E6B70"/>
+</svg>
