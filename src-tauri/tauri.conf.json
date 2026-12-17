@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tuck",
+  "productName": "Tucktray",
   "version": "0.1.0",
-  "identifier": "dev.tuck.app",
+  "identifier": "dev.tucktray.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "popup",
-        "title": "Tuck",
+        "title": "Tucktray",
         "url": "index.html",
         "width": 760,
         "height": 460,

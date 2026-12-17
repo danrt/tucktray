@@ -357,17 +357,17 @@ mod tests {
     }
 
     /// Fills a real (DPAPI-keyed) data folder for manual testing:
-    /// `TUCK_SEED_DIR=<dir> cargo test --release -- --ignored seed_data_dir`
-    /// then run the app with `TUCK_DATA_DIR=<dir>`.
+    /// `TUCKTRAY_SEED_DIR=<dir> cargo test --release -- --ignored seed_data_dir`
+    /// then run the app with `TUCKTRAY_DATA_DIR=<dir>`.
     #[test]
     #[ignore]
     fn seed_data_dir() {
-        let Some(dir) = std::env::var_os("TUCK_SEED_DIR") else { return };
+        let Some(dir) = std::env::var_os("TUCKTRAY_SEED_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let vault =
             Vault::load_or_create(&dir.join("key.bin"), crate::platform::protector().as_ref()).unwrap();
         let mut h = History::new(Store::open(&dir.join("history.db"), vault).unwrap()).unwrap();
-        let n: i64 = std::env::var("TUCK_SEED_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+        let n: i64 = std::env::var("TUCKTRAY_SEED_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
         let now = crate::now_ms();
         for i in 0..n {
             let text = format!("seed item {i}: {}", "sample clipboard text ".repeat((i % 15) as usize + 1));

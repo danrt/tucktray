@@ -46,7 +46,7 @@ pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: boo
     if let (true, Some(target)) = (paste, target) {
         std::thread::spawn(move || {
             if let Err(e) = platform::paste_into(target) {
-                eprintln!("tuck: paste failed: {e}");
+                eprintln!("tucktray: paste failed: {e}");
             }
         });
     }

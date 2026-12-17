@@ -94,7 +94,7 @@
 
 {#if form}
   <div class="page">
-    <h1>Tuck settings</h1>
+    <h1>Tucktray settings</h1>
     <p class="lede">Your history stays on this computer, encrypted with a key tied to your Windows account. Nothing is ever sent over the network.</p>
 
     <section>
@@ -123,7 +123,7 @@
         <input type="checkbox" class="switch" bind:checked={form.pasteOnSelect} />
       </label>
       <label class="field">
-        <span class="label">Start Tuck when I sign in</span>
+        <span class="label">Start Tucktray when I sign in</span>
         <input type="checkbox" class="switch" bind:checked={form.startAtLogin} />
       </label>
     </section>

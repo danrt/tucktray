@@ -1,14 +1,14 @@
 [package]
-name = "tuck"
+name = "tucktray"
 version = "0.1.0"
 description = "Private, fast clipboard history"
-authors = ["Tuck contributors"]
+authors = ["Tucktray contributors"]
 edition = "2024"
 
 [lib]
 # The `_lib` suffix avoids a name clash between the lib and bin on Windows
 # (https://github.com/rust-lang/cargo/issues/8519).
-name = "tuck_lib"
+name = "tucktray_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

@@ -113,7 +113,7 @@ impl Store {
                     created_at,
                     last_used_at,
                 }),
-                Err(e) => eprintln!("tuck: skipping entry {id}: {e}"),
+                Err(e) => eprintln!("tucktray: skipping entry {id}: {e}"),
             }
         }
         Ok(out)

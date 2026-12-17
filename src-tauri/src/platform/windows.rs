@@ -52,7 +52,7 @@ type Handler = Box<dyn Fn(Captured) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
 
 struct Formats {
-    /// Set on everything Tuck writes, so the watcher skips it.
+    /// Set on everything Tucktray writes, so the watcher skips it.
     own: u32,
     /// Standard opt-out formats used by password managers and similar apps.
     exclude_monitor: u32,
@@ -65,7 +65,7 @@ fn formats() -> &'static Formats {
     static F: OnceLock<Formats> = OnceLock::new();
     F.get_or_init(|| unsafe {
         Formats {
-            own: RegisterClipboardFormatW(w!("TuckOwnContent")),
+            own: RegisterClipboardFormatW(w!("TucktrayOwnContent")),
             exclude_monitor: RegisterClipboardFormatW(w!(
                 "ExcludeClipboardContentFromMonitorProcessing"
             )),
@@ -140,7 +140,7 @@ fn read_capture() -> Option<Captured> {
         }
     }
     // Some apps set no owner; the foreground window is then the best guess.
-    // Never attribute a copy to Tuck itself (e.g. settings window in front).
+    // Never attribute a copy to Tucktray itself (e.g. settings window in front).
     let source = unsafe { GetClipboardOwner() }
         .ok()
         .or_else(|| Some(unsafe { GetForegroundWindow() }))
@@ -198,7 +198,7 @@ pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Resu
         .spawn(move || unsafe {
             let setup = || -> windows::core::Result<HWND> {
                 let instance = GetModuleHandleW(None)?;
-                let class = w!("TuckWatcher");
+                let class = w!("TucktrayWatcher");
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wnd_proc),
                     hInstance: instance.into(),
@@ -270,7 +270,7 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
     put(u32::from(CF_UNICODETEXT.0), &bytes)?;
     let f = formats();
     put(f.own, &[1])?;
-    // Keep what Tuck puts back (possibly edited or pinned secrets) out of
+    // Keep what Tucktray puts back (possibly edited or pinned secrets) out of
     // Windows' own clipboard history and cloud clipboard.
     put(f.can_include_history, &0u32.to_le_bytes())?;
     put(f.can_upload_cloud, &0u32.to_le_bytes())?;
@@ -364,7 +364,7 @@ fn take_blob(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
 /// Domain separation for the DPAPI blob. This is not a secret (it ships in
 /// the binary): the protection comes from DPAPI binding the key to the
 /// Windows user account.
-const ENTROPY: &[u8] = b"tuck/v1/history-key";
+const ENTROPY: &[u8] = b"tucktray/v1/history-key";
 
 impl SecretProtector for Dpapi {
     fn protect(&self, plain: &[u8]) -> Result<Vec<u8>> {
@@ -374,7 +374,7 @@ impl SecretProtector for Dpapi {
         unsafe {
             CryptProtectData(
                 &input,
-                w!("Tuck history key"),
+                w!("Tucktray history key"),
                 Some(&entropy),
                 None,
                 None,

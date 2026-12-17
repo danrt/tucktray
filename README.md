@@ -1,4 +1,4 @@
-# Tuck
+# Tucktray
 
 Private, fast clipboard history for Windows (Linux planned).
 
@@ -25,7 +25,7 @@ Private, fast clipboard history for Windows (Linux planned).
 
 ## Privacy and security
 
-- History is stored in `%LOCALAPPDATA%\dev.tuck.app\history.db` (local, never in a
+- History is stored in `%LOCALAPPDATA%\dev.tucktray.app\history.db` (local, never in a
   roaming profile). Each item's text and source app are encrypted with
   XChaCha20-Poly1305; duplicates are found by a keyed BLAKE3 fingerprint, so no
   plaintext or plain hash is written to disk. Deleting or editing an item also
@@ -35,15 +35,15 @@ Private, fast clipboard history for Windows (Linux planned).
 - Copies that apps mark as private (`ExcludeClipboardContentFromMonitorProcessing`,
   `CanIncludeInClipboardHistory = 0`, `Clipboard Viewer Ignore`) are never recorded.
   Desktop password managers set these.
-- **Not detected automatically:** browser-extension password managers (their copies
-  come from the browser and usually carry no private marker) and command-line tools
-  such as `op read | clip`. Add an ignore pattern for these, or pause recording.
+- Copies without such a marker are recorded like any other copy, including those
+  from browser-extension password managers and command-line tools such as
+  `op read | clip`. To leave them out, add an ignore pattern or pause recording.
 - You can also exclude apps by program name and text by regular expression.
-- Items Tuck puts back on the clipboard are marked to stay out of Windows' own
+- Items Tucktray puts back on the clipboard are marked to stay out of Windows' own
   clipboard history (Win+V) and cloud clipboard.
 - "Pause recording" in the tray menu stops recording until you resume.
 - The app has no network code. The web UI runs under a strict CSP and can only call
-  Tuck's own commands.
+  Tucktray's own commands.
 
 ## Development
 
