@@ -58,6 +58,7 @@ struct Formats {
     exclude_monitor: u32,
     can_include_history: u32,
     viewer_ignore: u32,
+    can_upload_cloud: u32,
 }
 
 fn formats() -> &'static Formats {
@@ -70,6 +71,7 @@ fn formats() -> &'static Formats {
             )),
             can_include_history: RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")),
             viewer_ignore: RegisterClipboardFormatW(w!("Clipboard Viewer Ignore")),
+            can_upload_cloud: RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")),
         }
     })
 }
@@ -118,22 +120,17 @@ fn read_bytes(format: u32) -> Option<Vec<u8>> {
 
 fn read_capture() -> Option<Captured> {
     let f = formats();
+    // Open first and do every check while it is open: the clipboard cannot
+    // change under us then, so the opt-out markers, the owner and the text
+    // all belong to the same copy (a password copied right after another
+    // copy must not slip through on the earlier copy's checks).
+    let _guard = OpenGuard::open().ok()?;
     if has_format(f.own) || has_format(f.exclude_monitor) || has_format(f.viewer_ignore) {
         return None;
     }
     if !has_format(u32::from(CF_UNICODETEXT.0)) {
         return None;
     }
-    // Read the owner before opening: the owner window can go away quickly.
-    // Some apps set no owner; the foreground window is then the best guess.
-    // Never attribute a copy to Tuck itself (e.g. settings window in front).
-    let source = unsafe { GetClipboardOwner() }
-        .ok()
-        .or_else(|| Some(unsafe { GetForegroundWindow() }))
-        .filter(|h| !h.0.is_null() && !is_own_window(WindowHandle(h.0 as isize)))
-        .and_then(process_name);
-
-    let _guard = OpenGuard::open().ok()?;
     if has_format(f.can_include_history) {
         // A DWORD of 0 means "do not keep this in clipboard history".
         if let Some(b) = read_bytes(f.can_include_history) {
@@ -142,6 +139,13 @@ fn read_capture() -> Option<Captured> {
             }
         }
     }
+    // Some apps set no owner; the foreground window is then the best guess.
+    // Never attribute a copy to Tuck itself (e.g. settings window in front).
+    let source = unsafe { GetClipboardOwner() }
+        .ok()
+        .or_else(|| Some(unsafe { GetForegroundWindow() }))
+        .filter(|h| !h.0.is_null() && !is_own_window(WindowHandle(h.0 as isize)))
+        .and_then(process_name);
     let bytes = read_bytes(u32::from(CF_UNICODETEXT.0))?;
     let units: Vec<u16> = bytes
         .chunks_exact(2)
@@ -264,7 +268,12 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
     let _guard = OpenGuard::open()?;
     unsafe { EmptyClipboard() }.map_err(|e| Error::Clipboard(e.to_string()))?;
     put(u32::from(CF_UNICODETEXT.0), &bytes)?;
-    put(formats().own, &[1])?;
+    let f = formats();
+    put(f.own, &[1])?;
+    // Keep what Tuck puts back (possibly edited or pinned secrets) out of
+    // Windows' own clipboard history and cloud clipboard.
+    put(f.can_include_history, &0u32.to_le_bytes())?;
+    put(f.can_upload_cloud, &0u32.to_le_bytes())?;
     // Best effort: don't leave a plaintext copy in our own heap.
     bytes.iter_mut().for_each(|b| *b = 0);
     Ok(())
@@ -312,6 +321,12 @@ pub fn paste_into(target: WindowHandle) -> Result<()> {
             return Err(Error::Clipboard("could not focus the previous window".into()));
         }
         thread::sleep(Duration::from_millis(30));
+        // Check again right before typing: focus may have moved meanwhile
+        // (a dialog, a toast, the user clicking), and Ctrl+V must not land
+        // in some other window.
+        if GetForegroundWindow() != hwnd {
+            return Err(Error::Clipboard("focus moved away; paste skipped".into()));
+        }
         let inputs = [
             key(VK_CONTROL, false),
             key(VK_V, false),
@@ -346,8 +361,9 @@ fn take_blob(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     }
 }
 
-/// Extra entropy so other apps of the same user can't unwrap the key with a
-/// plain `CryptUnprotectData` call without knowing this value.
+/// Domain separation for the DPAPI blob. This is not a secret (it ships in
+/// the binary): the protection comes from DPAPI binding the key to the
+/// Windows user account.
 const ENTROPY: &[u8] = b"tuck/v1/history-key";
 
 impl SecretProtector for Dpapi {

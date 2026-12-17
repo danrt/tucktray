@@ -55,10 +55,7 @@ impl Vault {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        // Write to a temp file then rename, so a crash never leaves a half key.
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, &sealed)?;
-        fs::rename(&tmp, path)?;
+        crate::write_atomic(path, &sealed)?;
         Self::from_material(&material)
     }
 

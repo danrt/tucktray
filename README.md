@@ -25,15 +25,22 @@ Private, fast clipboard history for Windows (Linux planned).
 
 ## Privacy and security
 
-- History is stored in `%APPDATA%\dev.tuck.app\history.db`. Each item's text and
-  source app are encrypted with XChaCha20-Poly1305; duplicates are found by a keyed
-  BLAKE3 fingerprint, so no plaintext or plain hash is written to disk.
+- History is stored in `%LOCALAPPDATA%\dev.tuck.app\history.db` (local, never in a
+  roaming profile). Each item's text and source app are encrypted with
+  XChaCha20-Poly1305; duplicates are found by a keyed BLAKE3 fingerprint, so no
+  plaintext or plain hash is written to disk. Deleting or editing an item also
+  clears it out of SQLite's write-ahead log.
 - The encryption key (`key.bin`) is protected with Windows DPAPI and only opens for
   your Windows account.
 - Copies that apps mark as private (`ExcludeClipboardContentFromMonitorProcessing`,
   `CanIncludeInClipboardHistory = 0`, `Clipboard Viewer Ignore`) are never recorded.
-  Password managers set these.
+  Desktop password managers set these.
+- **Not detected automatically:** browser-extension password managers (their copies
+  come from the browser and usually carry no private marker) and command-line tools
+  such as `op read | clip`. Add an ignore pattern for these, or pause recording.
 - You can also exclude apps by program name and text by regular expression.
+- Items Tuck puts back on the clipboard are marked to stay out of Windows' own
+  clipboard history (Win+V) and cloud clipboard.
 - "Pause recording" in the tray menu stops recording until you resume.
 - The app has no network code. The web UI runs under a strict CSP and can only call
   Tuck's own commands.

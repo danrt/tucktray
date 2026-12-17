@@ -163,12 +163,13 @@ impl Store {
                 "UPDATE entries SET fingerprint = ?2, payload = ?3 WHERE id = ?1",
                 params![id, &fp[..], payload],
             )?,
-        )
+        )?;
+        self.scrub_wal()
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
         self.conn.execute("DELETE FROM entries WHERE id = ?1", [id])?;
-        Ok(())
+        self.scrub_wal()
     }
 
     pub fn delete_many(&self, ids: &[i64]) -> Result<()> {
@@ -180,6 +181,14 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.scrub_wal()
+    }
+
+    /// Moves the WAL into the main file (where `secure_delete` has zeroed
+    /// the old content) and truncates it, so removed or replaced ciphertext
+    /// does not linger in old WAL frames.
+    fn scrub_wal(&self) -> Result<()> {
+        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
 
@@ -234,6 +243,21 @@ mod tests {
             let needle = b"hunter2-very-unique-marker";
             assert!(!bytes.windows(needle.len()).any(|w| w == needle));
         }
+    }
+
+    #[test]
+    fn delete_and_edit_leave_no_wal_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h.db");
+        let wal = dir.path().join("h.db-wal");
+        let s = Store::open(&path, vault()).unwrap();
+        let a = s.insert("a", None, 1).unwrap();
+        let b = s.insert("b", None, 2).unwrap();
+        s.update_text(a, "a2", None).unwrap();
+        assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0);
+        s.insert("c", None, 3).unwrap();
+        s.delete(b).unwrap();
+        assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0);
     }
 
     #[test]

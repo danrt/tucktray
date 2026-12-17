@@ -79,10 +79,7 @@ impl Settings {
             fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_vec_pretty(self).map_err(|e| Error::Invalid(e.to_string()))?;
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, path)?;
-        Ok(())
+        crate::write_atomic(path, &json)
     }
 
     /// Checks values and trims list entries. Returns the cleaned settings.
@@ -93,6 +90,9 @@ impl Settings {
         }
         if !(10..=100_000).contains(&self.max_items) {
             return Err(Error::Invalid("history size must be between 10 and 100000".into()));
+        }
+        if self.max_age_days > 3650 {
+            return Err(Error::Invalid("days to keep must be between 0 and 3650".into()));
         }
         if !(1..=10_240).contains(&self.max_text_kb) {
             return Err(Error::Invalid("maximum item size must be between 1 and 10240 KB".into()));
@@ -173,6 +173,8 @@ mod tests {
             .validated()
             .unwrap();
         assert_eq!(s.ignore_apps, vec!["a.exe"]);
+        assert!(Settings { max_age_days: 3651, ..Settings::default() }.validated().is_err());
+        assert!(Settings { max_age_days: 3650, ..Settings::default() }.validated().is_ok());
     }
 
     #[test]

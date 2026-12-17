@@ -64,6 +64,21 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
     let _ = app.emit(EV_HISTORY_CHANGED, ());
 }
 
+/// Writes a file so that a crash or power cut leaves either the old or the
+/// new content, never a partial or empty file: temp file, flush to disk,
+/// then rename over the target.
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> crate::error::Result<()> {
+    use std::io::Write as _;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -263,12 +278,47 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Files that make up a Tuck data folder. `key.bin` goes last: the move is
+/// retried on the next start until the key is in place.
+const DATA_FILES: [&str; 6] =
+    ["history.db", "history.db-wal", "history.db-shm", "settings.json", "popup-position.json", "key.bin"];
+
+/// One-time move of data from the roaming folder used by earlier builds.
+/// Runs only while the local folder has no key yet, so it never overwrites
+/// a local history.
+fn move_from_roaming(roaming: &std::path::Path, local: &std::path::Path) {
+    if roaming == local || local.join("key.bin").exists() || !roaming.join("key.bin").exists() {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(local) {
+        eprintln!("tuck: cannot create the data folder: {e}");
+        return;
+    }
+    for name in DATA_FILES {
+        let from = roaming.join(name);
+        if from.exists() {
+            if let Err(e) = std::fs::rename(&from, local.join(name)) {
+                eprintln!("tuck: cannot move {name} out of the roaming folder: {e}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(roaming); // only succeeds if now empty
+}
+
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     // TUCK_DATA_DIR points the app at another history (tests, benchmarks).
     let dir = match std::env::var_os("TUCK_DATA_DIR") {
         Some(d) => PathBuf::from(d),
-        None => app.path().app_data_dir()?,
+        // Local, not roaming: history and key must not be copied to a server
+        // with roaming profiles or redirected AppData.
+        None => {
+            let local = app.path().app_local_data_dir()?;
+            if let Ok(roaming) = app.path().app_data_dir() {
+                move_from_roaming(&roaming, &local);
+            }
+            local
+        }
     };
     std::fs::create_dir_all(&dir)?;
     let settings_path = dir.join("settings.json");
@@ -378,4 +428,29 @@ pub fn run() {
                 api.prevent_exit();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roaming_data_moves_once_and_never_overwrites() {
+        let base = tempfile::tempdir().unwrap();
+        let (roaming, local) = (base.path().join("roaming"), base.path().join("local"));
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::write(roaming.join("key.bin"), b"k").unwrap();
+        std::fs::write(roaming.join("history.db"), b"h").unwrap();
+        move_from_roaming(&roaming, &local);
+        assert_eq!(std::fs::read(local.join("key.bin")).unwrap(), b"k");
+        assert_eq!(std::fs::read(local.join("history.db")).unwrap(), b"h");
+        assert!(!roaming.exists());
+
+        // A local key already exists: a roaming folder is left alone.
+        std::fs::create_dir_all(&roaming).unwrap();
+        std::fs::write(roaming.join("key.bin"), b"other").unwrap();
+        move_from_roaming(&roaming, &local);
+        assert_eq!(std::fs::read(local.join("key.bin")).unwrap(), b"k");
+        assert!(roaming.join("key.bin").exists());
+    }
 }
