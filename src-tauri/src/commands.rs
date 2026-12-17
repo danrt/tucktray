@@ -102,6 +102,7 @@ pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings)
     let filter = CaptureFilter::new(&new)?;
     new.save(&state.settings_path)?;
     *state.filter.lock().unwrap() = filter;
+    platform::set_read_private(new.record_private);
     *state.settings.lock().unwrap() = new.clone();
 
     state

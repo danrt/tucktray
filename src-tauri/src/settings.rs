@@ -24,6 +24,8 @@ pub struct Settings {
     pub ignore_apps: Vec<String>,
     /// Regular expressions; text matching any of them is never recorded.
     pub ignore_patterns: Vec<String>,
+    /// Also record copies that apps (e.g. password managers) mark as private.
+    pub record_private: bool,
     pub start_at_login: bool,
     /// Where the popup opens.
     pub popup_position: PopupPosition,
@@ -57,6 +59,7 @@ impl Default for Settings {
             .map(String::from)
             .to_vec(),
             ignore_patterns: Vec::new(),
+            record_private: false,
             start_at_login: false,
             popup_position: PopupPosition::Cursor,
         }
@@ -115,6 +118,7 @@ pub struct CaptureFilter {
     apps: HashSet<String>,
     patterns: Vec<Regex>,
     max_bytes: usize,
+    record_private: bool,
 }
 
 impl CaptureFilter {
@@ -130,10 +134,16 @@ impl CaptureFilter {
             apps: s.ignore_apps.iter().map(|a| a.to_lowercase()).collect(),
             patterns,
             max_bytes: s.max_text_kb * 1024,
+            record_private: s.record_private,
         })
     }
 
-    pub fn allows(&self, text: &str, source: Option<&str>) -> bool {
+    /// Whether a copy should be recorded. `marked_private` is the copying
+    /// app's own "don't keep this" flag.
+    pub fn allows(&self, text: &str, source: Option<&str>, marked_private: bool) -> bool {
+        if marked_private && !self.record_private {
+            return false;
+        }
         if text.trim().is_empty() || text.len() > self.max_bytes {
             return false;
         }
@@ -158,11 +168,14 @@ mod tests {
             ..Settings::default()
         };
         let f = CaptureFilter::new(&s).unwrap();
-        assert!(f.allows("hello", Some("notepad.exe")));
-        assert!(!f.allows("   \n", None));
-        assert!(!f.allows("hello", Some("keepassxc.EXE")));
-        assert!(!f.allows("sk-abcdefghijklmnopqrstuvwxyz", None));
-        assert!(!f.allows(&"x".repeat(2000), None));
+        assert!(f.allows("hello", Some("notepad.exe"), false));
+        assert!(!f.allows("   \n", None, false));
+        assert!(!f.allows("hello", Some("keepassxc.EXE"), false));
+        assert!(!f.allows("sk-abcdefghijklmnopqrstuvwxyz", None, false));
+        assert!(!f.allows(&"x".repeat(2000), None, false));
+        assert!(!f.allows("pw", None, true));
+        let f = CaptureFilter::new(&Settings { record_private: true, ..Settings::default() }).unwrap();
+        assert!(f.allows("pw", None, true));
     }
 
     #[test]

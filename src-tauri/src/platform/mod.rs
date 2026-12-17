@@ -1,7 +1,8 @@
 //! OS integration. Each platform provides the same free functions:
 //!
-//! - `start_watcher(on_copy)`: calls `on_copy` for every new text copy that
-//!   is not marked sensitive and was not made by Tucktray itself
+//! - `start_watcher(on_copy)`: calls `on_copy` for every new text copy not
+//!   made by Tucktray itself, saying whether the copying app marked it private
+//! - `set_read_private(on)`: whether copies marked private are read at all
 //! - `set_clipboard_text(text)`: puts text on the clipboard (tagged as ours)
 //! - `foreground_window()` / `paste_into(window)`: remember which window was
 //!   active, then later focus it again and send the paste keystroke
@@ -16,6 +17,9 @@ pub struct Captured {
     pub text: String,
     /// Executable name of the copying app, when it can be determined.
     pub source: Option<String>,
+    /// The copying app asked clipboard tools not to keep this copy
+    /// (password managers do). Recorded only if the user opted in.
+    pub marked_private: bool,
 }
 
 /// Opaque handle to a top-level window.

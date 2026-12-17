@@ -2,7 +2,10 @@
 
 use std::{
     ffi::c_void,
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -34,8 +37,9 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
-                GetWindowThreadProcessId, HWND_MESSAGE, MSG, RegisterClassW, SetForegroundWindow,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLIPBOARDUPDATE, WNDCLASSW,
+                GetWindowThreadProcessId, HWND_MESSAGE, KillTimer, MSG, RegisterClassW,
+                SetForegroundWindow, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLIPBOARDUPDATE,
+                WM_TIMER, WNDCLASSW,
             },
         },
     },
@@ -50,6 +54,21 @@ use crate::{
 
 type Handler = Box<dyn Fn(Captured) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
+
+/// Whether copies marked private are read at all. When off, their text is
+/// never read into this process.
+static READ_PRIVATE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_read_private(on: bool) {
+    READ_PRIVATE.store(on, Ordering::Relaxed);
+}
+
+/// Wait this long after a clipboard change before reading it. Apps that use
+/// the OLE clipboard (e.g. .NET, Office) are still finishing their write when
+/// the change is announced; opening the clipboard right away makes their copy
+/// fail. Changes within the delay are merged into one read.
+const SETTLE_MS: u32 = 75;
+const SETTLE_TIMER: usize = 1;
 
 struct Formats {
     /// Set on everything Tucktray writes, so the watcher skips it.
@@ -125,19 +144,16 @@ fn read_capture() -> Option<Captured> {
     // all belong to the same copy (a password copied right after another
     // copy must not slip through on the earlier copy's checks).
     let _guard = OpenGuard::open().ok()?;
-    if has_format(f.own) || has_format(f.exclude_monitor) || has_format(f.viewer_ignore) {
+    if has_format(f.own) || !has_format(u32::from(CF_UNICODETEXT.0)) {
         return None;
     }
-    if !has_format(u32::from(CF_UNICODETEXT.0)) {
+    // A CanIncludeInClipboardHistory DWORD of 0 means "do not keep this".
+    let no_history = has_format(f.can_include_history)
+        && read_bytes(f.can_include_history)
+            .is_some_and(|b| b.len() >= 4 && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == 0);
+    let marked_private = no_history || has_format(f.exclude_monitor) || has_format(f.viewer_ignore);
+    if marked_private && !READ_PRIVATE.load(Ordering::Relaxed) {
         return None;
-    }
-    if has_format(f.can_include_history) {
-        // A DWORD of 0 means "do not keep this in clipboard history".
-        if let Some(b) = read_bytes(f.can_include_history) {
-            if b.len() >= 4 && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == 0 {
-                return None;
-            }
-        }
     }
     // Some apps set no owner; the foreground window is then the best guess.
     // Never attribute a copy to Tucktray itself (e.g. settings window in front).
@@ -153,7 +169,7 @@ fn read_capture() -> Option<Captured> {
         .take_while(|&u| u != 0)
         .collect();
     let text = String::from_utf16_lossy(&units);
-    Some(Captured { text, source })
+    Some(Captured { text, source, marked_private })
 }
 
 fn process_name(hwnd: HWND) -> Option<String> {
@@ -179,6 +195,12 @@ fn process_name(hwnd: HWND) -> Option<String> {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
+        // (Re)start the settle timer; the read happens when it fires.
+        unsafe { SetTimer(Some(hwnd), SETTLE_TIMER, SETTLE_MS, None) };
+        return LRESULT(0);
+    }
+    if msg == WM_TIMER && wparam.0 == SETTLE_TIMER {
+        let _ = unsafe { KillTimer(Some(hwnd), SETTLE_TIMER) };
         if let (Some(handler), Some(c)) = (HANDLER.get(), read_capture()) {
             handler(c);
         }

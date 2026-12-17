@@ -91,7 +91,7 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
     if state.paused.load(Ordering::Relaxed) {
         return;
     }
-    if !state.filter.lock().unwrap().allows(&c.text, c.source.as_deref()) {
+    if !state.filter.lock().unwrap().allows(&c.text, c.source.as_deref(), c.marked_private) {
         return;
     }
     let (max_items, max_age) = {
@@ -326,6 +326,7 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 
     let settings = Settings::load(&settings_path);
     let filter = CaptureFilter::new(&settings).or_else(|_| CaptureFilter::new(&Settings::default()))?;
+    platform::set_read_private(settings.record_private);
     let vault = Vault::load_or_create(&dir.join("key.bin"), platform::protector().as_ref())?;
     let store = Store::open(&dir.join("history.db"), vault)?;
     let mut history = History::new(store)?;

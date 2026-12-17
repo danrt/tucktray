@@ -33,8 +33,9 @@ Private, fast clipboard history for Windows (Linux planned).
 - The encryption key (`key.bin`) is protected with Windows DPAPI and only opens for
   your Windows account.
 - Copies that apps mark as private (`ExcludeClipboardContentFromMonitorProcessing`,
-  `CanIncludeInClipboardHistory = 0`, `Clipboard Viewer Ignore`) are never recorded.
-  Desktop password managers set these.
+  `CanIncludeInClipboardHistory = 0`, `Clipboard Viewer Ignore`) are skipped by
+  default. Desktop password managers set these. Turn on "Record copies that apps mark
+  as private" in settings to keep them too.
 - Copies without such a marker are recorded like any other copy, including those
   from browser-extension password managers and command-line tools such as
   `op read | clip`. To leave them out, add an ignore pattern or pause recording.

@@ -155,7 +155,13 @@
 
     <section>
       <h2>Privacy</h2>
-      <p class="help block">Copies that apps mark as private, such as passwords from most password managers, are never recorded. You can also exclude apps and text yourself.</p>
+      <label class="field">
+        <div>
+          <span class="label">Record copies that apps mark as private</span>
+          <p class="help">Password managers mark copied passwords as private. When off, those copies are skipped. Apps listed below are skipped either way.</p>
+        </div>
+        <input type="checkbox" class="switch" bind:checked={form.recordPrivate} />
+      </label>
       <label class="stack">
         <span class="label">Never record copies from these apps</span>
         <span class="help">One program file name per line, for example <code>KeePassXC.exe</code>.</span>

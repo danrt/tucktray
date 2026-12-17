@@ -19,6 +19,7 @@ export interface Settings {
   maxTextKb: number;
   ignoreApps: string[];
   ignorePatterns: string[];
+  recordPrivate: boolean;
   startAtLogin: boolean;
   popupPosition: "cursor" | "last";
 }
