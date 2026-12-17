@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
-    /// Global shortcut in Tauri accelerator syntax, e.g. `Ctrl+Shift+V`.
+    /// Global shortcut in Tauri accelerator syntax, e.g. `Ctrl+Shift+Space`.
     pub shortcut: String,
     /// After choosing an item, send Ctrl+V to the window that was active.
     pub paste_on_select: bool,
@@ -42,7 +42,7 @@ pub enum PopupPosition {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            shortcut: "Ctrl+Shift+V".into(),
+            shortcut: "Ctrl+Shift+Space".into(),
             paste_on_select: true,
             max_items: 1000,
             max_age_days: 0,
@@ -179,7 +179,7 @@ mod tests {
     fn missing_fields_use_defaults() {
         let s: Settings = serde_json::from_str(r#"{"maxItems": 50}"#).unwrap();
         assert_eq!(s.max_items, 50);
-        assert_eq!(s.shortcut, "Ctrl+Shift+V");
+        assert_eq!(s.shortcut, "Ctrl+Shift+Space");
         assert_eq!(s.popup_position, PopupPosition::Cursor);
         let s: Settings = serde_json::from_str(r#"{"popupPosition": "last"}"#).unwrap();
         assert_eq!(s.popup_position, PopupPosition::Last);

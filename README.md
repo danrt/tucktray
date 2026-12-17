@@ -3,7 +3,7 @@
 Private, fast clipboard history for Windows (Linux planned).
 
 - Every text copy is kept, across restarts, encrypted on disk.
-- Press **Ctrl+Shift+V** (configurable) to open the history next to your mouse pointer
+- Press **Ctrl+Shift+Space** (configurable) to open the history next to your mouse pointer
   (or, if you choose, where you last left it; drag it by its header or footer).
 - Type to search, **Enter** to paste the item into the app you were using.
 - Pin, edit and delete items from the keyboard.
