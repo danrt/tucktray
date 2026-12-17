@@ -129,14 +129,19 @@ fn place_popup(app: &AppHandle, win: &tauri::WebviewWindow) {
         }
     }
     let Ok(cursor) = app.cursor_position() else { return };
-    let (Ok(Some(monitor)), Ok(size)) = (app.monitor_from_point(cursor.x, cursor.y), win.outer_size())
-    else {
-        return;
-    };
+    let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) else { return };
     let area = monitor.work_area();
     let (ax, ay) = (area.position.x, area.position.y);
     let (aw, ah) = (area.size.width as i32, area.size.height as i32);
-    let (w, h) = (size.width as i32, size.height as i32);
+    // Moving onto a monitor with a different scale makes Windows resize the
+    // window mid-move, which spoils the position. Hop to the target monitor's
+    // corner first so it rescales, then place it using its real new size.
+    if win.scale_factor().is_ok_and(|s| (s - monitor.scale_factor()).abs() > f64::EPSILON) {
+        let _ = win.set_position(PhysicalPosition::new(ax, ay));
+    }
+    let Ok(size) = win.outer_size() else { return };
+    let ratio = monitor.scale_factor() / win.scale_factor().unwrap_or(1.0);
+    let (w, h) = ((size.width as f64 * ratio) as i32, (size.height as f64 * ratio) as i32);
     let x = (cursor.x as i32 + 12).min(ax + aw - w).max(ax);
     // Open above the cursor if there is no room below it.
     let mut y = cursor.y as i32 + 12;
@@ -260,7 +265,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    let dir = app.path().app_data_dir()?;
+    // CLIPMEM_DATA_DIR points the app at another history (tests, benchmarks).
+    let dir = match std::env::var_os("CLIPMEM_DATA_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => app.path().app_data_dir()?,
+    };
     std::fs::create_dir_all(&dir)?;
     let settings_path = dir.join("settings.json");
     let first_run = !settings_path.exists();
