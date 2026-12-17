@@ -123,7 +123,11 @@ impl Store {
         let fp = self.vault.fingerprint(text);
         Ok(self
             .conn
-            .query_row("SELECT id FROM entries WHERE fingerprint = ?1", [&fp[..]], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM entries WHERE fingerprint = ?1",
+                [&fp[..]],
+                |r| r.get(0),
+            )
             .optional()?)
     }
 
@@ -141,16 +145,20 @@ impl Store {
     pub fn touch(&self, id: i64, now: i64) -> Result<()> {
         self.expect_one(
             id,
-            self.conn
-                .execute("UPDATE entries SET last_used_at = ?2 WHERE id = ?1", params![id, now])?,
+            self.conn.execute(
+                "UPDATE entries SET last_used_at = ?2 WHERE id = ?1",
+                params![id, now],
+            )?,
         )
     }
 
     pub fn set_pinned(&self, id: i64, pinned: bool) -> Result<()> {
         self.expect_one(
             id,
-            self.conn
-                .execute("UPDATE entries SET pinned = ?2 WHERE id = ?1", params![id, pinned])?,
+            self.conn.execute(
+                "UPDATE entries SET pinned = ?2 WHERE id = ?1",
+                params![id, pinned],
+            )?,
         )
     }
 
@@ -168,7 +176,8 @@ impl Store {
     }
 
     pub fn delete(&self, id: i64) -> Result<()> {
-        self.conn.execute("DELETE FROM entries WHERE id = ?1", [id])?;
+        self.conn
+            .execute("DELETE FROM entries WHERE id = ?1", [id])?;
         self.scrub_wal()
     }
 
@@ -188,7 +197,8 @@ impl Store {
     /// the old content) and truncates it, so removed or replaced ciphertext
     /// does not linger in old WAL frames.
     fn scrub_wal(&self) -> Result<()> {
-        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
 
@@ -196,16 +206,22 @@ impl Store {
     /// no ciphertext remains in free pages.
     pub fn clear(&self, keep_pinned: bool) -> Result<()> {
         if keep_pinned {
-            self.conn.execute("DELETE FROM entries WHERE pinned = 0", [])?;
+            self.conn
+                .execute("DELETE FROM entries WHERE pinned = 0", [])?;
         } else {
             self.conn.execute("DELETE FROM entries", [])?;
         }
-        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+        self.conn
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
         Ok(())
     }
 
     fn expect_one(&self, id: i64, changed: usize) -> Result<()> {
-        if changed == 0 { Err(Error::NotFound(id)) } else { Ok(()) }
+        if changed == 0 {
+            Err(Error::NotFound(id))
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -236,7 +252,9 @@ mod tests {
         {
             let s = Store::open(&path, vault()).unwrap();
             s.insert("hunter2-very-unique-marker", None, 1).unwrap();
-            s.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+            s.conn
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
         }
         for entry in std::fs::read_dir(dir.path()).unwrap() {
             let bytes = std::fs::read(entry.unwrap().path()).unwrap();
@@ -264,9 +282,18 @@ mod tests {
     fn wrong_key_rows_are_skipped_not_fatal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("h.db");
-        Store::open(&path, vault()).unwrap().insert("a", None, 1).unwrap();
+        Store::open(&path, vault())
+            .unwrap()
+            .insert("a", None, 1)
+            .unwrap();
         let other = Vault::from_material(&[9u8; 64]).unwrap();
-        assert!(Store::open(&path, other).unwrap().load_all().unwrap().is_empty());
+        assert!(
+            Store::open(&path, other)
+                .unwrap()
+                .load_all()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

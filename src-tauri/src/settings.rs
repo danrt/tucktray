@@ -92,13 +92,19 @@ impl Settings {
             return Err(Error::Invalid("the shortcut cannot be empty".into()));
         }
         if !(10..=100_000).contains(&self.max_items) {
-            return Err(Error::Invalid("history size must be between 10 and 100000".into()));
+            return Err(Error::Invalid(
+                "history size must be between 10 and 100000".into(),
+            ));
         }
         if self.max_age_days > 3650 {
-            return Err(Error::Invalid("days to keep must be between 0 and 3650".into()));
+            return Err(Error::Invalid(
+                "days to keep must be between 0 and 3650".into(),
+            ));
         }
         if !(1..=10_240).contains(&self.max_text_kb) {
-            return Err(Error::Invalid("maximum item size must be between 1 and 10240 KB".into()));
+            return Err(Error::Invalid(
+                "maximum item size must be between 1 and 10240 KB".into(),
+            ));
         }
         let clean = |v: Vec<String>| -> Vec<String> {
             v.into_iter()
@@ -174,20 +180,44 @@ mod tests {
         assert!(!f.allows("sk-abcdefghijklmnopqrstuvwxyz", None, false));
         assert!(!f.allows(&"x".repeat(2000), None, false));
         assert!(!f.allows("pw", None, true));
-        let f = CaptureFilter::new(&Settings { record_private: true, ..Settings::default() }).unwrap();
+        let f = CaptureFilter::new(&Settings {
+            record_private: true,
+            ..Settings::default()
+        })
+        .unwrap();
         assert!(f.allows("pw", None, true));
     }
 
     #[test]
     fn validation() {
-        let bad = Settings { ignore_patterns: vec!["(".into()], ..Settings::default() };
+        let bad = Settings {
+            ignore_patterns: vec!["(".into()],
+            ..Settings::default()
+        };
         assert!(bad.validated().is_err());
-        let s = Settings { ignore_apps: vec!["  a.exe ".into(), "".into()], ..Settings::default() }
-            .validated()
-            .unwrap();
+        let s = Settings {
+            ignore_apps: vec!["  a.exe ".into(), "".into()],
+            ..Settings::default()
+        }
+        .validated()
+        .unwrap();
         assert_eq!(s.ignore_apps, vec!["a.exe"]);
-        assert!(Settings { max_age_days: 3651, ..Settings::default() }.validated().is_err());
-        assert!(Settings { max_age_days: 3650, ..Settings::default() }.validated().is_ok());
+        assert!(
+            Settings {
+                max_age_days: 3651,
+                ..Settings::default()
+            }
+            .validated()
+            .is_err()
+        );
+        assert!(
+            Settings {
+                max_age_days: 3650,
+                ..Settings::default()
+            }
+            .validated()
+            .is_ok()
+        );
     }
 
     #[test]

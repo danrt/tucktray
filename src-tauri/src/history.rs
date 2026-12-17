@@ -142,7 +142,12 @@ impl History {
 
     /// Drops unpinned entries beyond `max_items` or older than `max_age_days`
     /// (by last use). Returns how many were removed.
-    pub fn enforce_retention(&mut self, max_items: usize, max_age_days: u32, now: i64) -> Result<usize> {
+    pub fn enforce_retention(
+        &mut self,
+        max_items: usize,
+        max_age_days: u32,
+        now: i64,
+    ) -> Result<usize> {
         let cutoff = (max_age_days > 0).then(|| now - i64::from(max_age_days) * 86_400_000);
         let mut kept = 0usize;
         let mut doomed = Vec::new();
@@ -175,8 +180,14 @@ impl History {
             if rest.len() >= limit && !r.entry.pinned {
                 continue;
             }
-            let Some(view) = view_if_match(r, &tokens) else { continue };
-            if r.entry.pinned { pinned.push(view) } else { rest.push(view) }
+            let Some(view) = view_if_match(r, &tokens) else {
+                continue;
+            };
+            if r.entry.pinned {
+                pinned.push(view)
+            } else {
+                rest.push(view)
+            }
         }
         pinned.extend(rest);
         pinned
@@ -187,13 +198,18 @@ impl History {
     }
 
     fn position(&self, id: i64) -> Result<usize> {
-        self.rows.iter().position(|r| r.entry.id == id).ok_or(Error::NotFound(id))
+        self.rows
+            .iter()
+            .position(|r| r.entry.id == id)
+            .ok_or(Error::NotFound(id))
     }
 }
 
 /// One-to-one lowercase mapping, so char positions line up with the original.
 fn lower(s: &str) -> String {
-    s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
+    s.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
 }
 
 /// Collapses all whitespace runs into single spaces.
@@ -346,7 +362,8 @@ mod tests {
             println!("capture {N}:         {:?} total", t.elapsed());
         }
         let t = Instant::now();
-        let h = History::new(Store::open(&path, Vault::from_material(&material).unwrap()).unwrap()).unwrap();
+        let h = History::new(Store::open(&path, Vault::from_material(&material).unwrap()).unwrap())
+            .unwrap();
         println!("startup load+decrypt: {:?}", t.elapsed());
         assert_eq!(h.len(), N);
         for q in ["", "fox", "needle", "item 9999", "no such text anywhere"] {
@@ -362,16 +379,26 @@ mod tests {
     #[test]
     #[ignore]
     fn seed_data_dir() {
-        let Some(dir) = std::env::var_os("TUCKTRAY_SEED_DIR") else { return };
+        let Some(dir) = std::env::var_os("TUCKTRAY_SEED_DIR") else {
+            return;
+        };
         let dir = std::path::PathBuf::from(dir);
         let vault =
-            Vault::load_or_create(&dir.join("key.bin"), crate::platform::protector().as_ref()).unwrap();
+            Vault::load_or_create(&dir.join("key.bin"), crate::platform::protector().as_ref())
+                .unwrap();
         let mut h = History::new(Store::open(&dir.join("history.db"), vault).unwrap()).unwrap();
-        let n: i64 = std::env::var("TUCKTRAY_SEED_COUNT").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+        let n: i64 = std::env::var("TUCKTRAY_SEED_COUNT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10_000);
         let now = crate::now_ms();
         for i in 0..n {
-            let text = format!("seed item {i}: {}", "sample clipboard text ".repeat((i % 15) as usize + 1));
-            h.capture(&text, Some("seed.exe"), now - (n - i) * 1000).unwrap();
+            let text = format!(
+                "seed item {i}: {}",
+                "sample clipboard text ".repeat((i % 15) as usize + 1)
+            );
+            h.capture(&text, Some("seed.exe"), now - (n - i) * 1000)
+                .unwrap();
         }
         println!("seeded {} items into {}", h.len(), dir.display());
     }

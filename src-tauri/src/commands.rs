@@ -88,7 +88,11 @@ pub fn get_settings(state: State<AppState>) -> Settings {
 
 /// Validates and applies new settings; returns them as stored.
 #[tauri::command]
-pub fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Result<Settings> {
+pub fn save_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    settings: Settings,
+) -> Result<Settings> {
     let new = settings.validated()?;
     let old = state.settings.lock().unwrap().clone();
 

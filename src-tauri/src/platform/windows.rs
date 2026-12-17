@@ -12,7 +12,10 @@ use std::{
 
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WPARAM},
+        Foundation::{
+            CloseHandle, GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LRESULT, LocalFree,
+            WPARAM,
+        },
         Security::Cryptography::{
             CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
         },
@@ -36,10 +39,10 @@ use windows::{
                 SendInput, VIRTUAL_KEY, VK_CONTROL, VK_V,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
-                GetWindowThreadProcessId, HWND_MESSAGE, KillTimer, MSG, RegisterClassW,
-                SetForegroundWindow, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLIPBOARDUPDATE,
-                WM_TIMER, WNDCLASSW,
+                CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
+                GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, KillTimer, MSG,
+                RegisterClassW, SetForegroundWindow, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE,
+                WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
             },
         },
     },
@@ -111,7 +114,9 @@ impl OpenGuard {
             }
             thread::sleep(Duration::from_millis(5 + attempt * 5));
         }
-        Err(Error::Clipboard("the clipboard is busy (held by another app)".into()))
+        Err(Error::Clipboard(
+            "the clipboard is busy (held by another app)".into(),
+        ))
     }
 }
 
@@ -169,7 +174,11 @@ fn read_capture() -> Option<Captured> {
         .take_while(|&u| u != 0)
         .collect();
     let text = String::from_utf16_lossy(&units);
-    Some(Captured { text, source, marked_private })
+    Some(Captured {
+        text,
+        source,
+        marked_private,
+    })
 }
 
 fn process_name(hwnd: HWND) -> Option<String> {
@@ -185,7 +194,12 @@ fn process_name(hwnd: HWND) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
         let _ = CloseHandle(process);
         ok.ok()?;
         let path = String::from_utf16_lossy(&buf[..len as usize]);
@@ -193,7 +207,12 @@ fn process_name(hwnd: HWND) -> Option<String> {
     }
 }
 
-unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
         // (Re)start the settle timer; the read happens when it fires.
         unsafe { SetTimer(Some(hwnd), SETTLE_TIMER, SETTLE_MS, None) };
@@ -233,7 +252,10 @@ pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Resu
                     class,
                     PCWSTR::null(),
                     WINDOW_STYLE(0),
-                    0, 0, 0, 0,
+                    0,
+                    0,
+                    0,
+                    0,
                     Some(HWND_MESSAGE),
                     None,
                     Some(instance.into()),
@@ -247,7 +269,9 @@ pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Resu
                     let _ = tx.send(Ok(()));
                 }
                 Err(e) => {
-                    let _ = tx.send(Err(Error::Clipboard(format!("cannot listen to the clipboard: {e}"))));
+                    let _ = tx.send(Err(Error::Clipboard(format!(
+                        "cannot listen to the clipboard: {e}"
+                    ))));
                     return;
                 }
             }
@@ -256,7 +280,8 @@ pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Resu
                 DispatchMessageW(&msg);
             }
         })?;
-    rx.recv().unwrap_or_else(|_| Err(Error::Clipboard("watcher thread died".into())))
+    rx.recv()
+        .unwrap_or_else(|_| Err(Error::Clipboard("watcher thread died".into())))
 }
 
 /// Allocates a movable global block holding `bytes`.
@@ -286,7 +311,11 @@ fn put(format: u32, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn set_clipboard_text(text: &str) -> Result<()> {
-    let mut bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let mut bytes: Vec<u8> = text
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let _guard = OpenGuard::open()?;
     unsafe { EmptyClipboard() }.map_err(|e| Error::Clipboard(e.to_string()))?;
     put(u32::from(CF_UNICODETEXT.0), &bytes)?;
@@ -319,7 +348,11 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: vk,
                 wScan: 0,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -340,7 +373,9 @@ pub fn paste_into(target: WindowHandle) -> Result<()> {
             thread::sleep(Duration::from_millis(10));
         }
         if GetForegroundWindow() != hwnd {
-            return Err(Error::Clipboard("could not focus the previous window".into()));
+            return Err(Error::Clipboard(
+                "could not focus the previous window".into(),
+            ));
         }
         thread::sleep(Duration::from_millis(30));
         // Check again right before typing: focus may have moved meanwhile
@@ -371,7 +406,10 @@ pub fn protector() -> Box<dyn SecretProtector> {
 }
 
 fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
-    CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 }
+    CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_ptr() as *mut u8,
+    }
 }
 
 fn take_blob(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {

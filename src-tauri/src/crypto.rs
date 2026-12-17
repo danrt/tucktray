@@ -9,10 +9,7 @@
 
 use std::{fs, path::Path};
 
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::Aead,
-};
+use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce, aead::Aead};
 
 use crate::error::{Error, Result};
 

@@ -91,7 +91,12 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
     if state.paused.load(Ordering::Relaxed) {
         return;
     }
-    if !state.filter.lock().unwrap().allows(&c.text, c.source.as_deref(), c.marked_private) {
+    if !state
+        .filter
+        .lock()
+        .unwrap()
+        .allows(&c.text, c.source.as_deref(), c.marked_private)
+    {
         return;
     }
     let (max_items, max_age) = {
@@ -113,7 +118,9 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
 
 /// Shows the popup next to the mouse cursor, or hides it if already visible.
 pub fn toggle_popup(app: &AppHandle, remember_foreground: bool) {
-    let Some(win) = app.get_webview_window(POPUP) else { return };
+    let Some(win) = app.get_webview_window(POPUP) else {
+        return;
+    };
     if win.is_visible().unwrap_or(false) {
         let _ = win.hide();
         return;
@@ -143,20 +150,30 @@ fn place_popup(app: &AppHandle, win: &tauri::WebviewWindow) {
             return;
         }
     }
-    let Ok(cursor) = app.cursor_position() else { return };
-    let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) else { return };
+    let Ok(cursor) = app.cursor_position() else {
+        return;
+    };
+    let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) else {
+        return;
+    };
     let area = monitor.work_area();
     let (ax, ay) = (area.position.x, area.position.y);
     let (aw, ah) = (area.size.width as i32, area.size.height as i32);
     // Moving onto a monitor with a different scale makes Windows resize the
     // window mid-move, which spoils the position. Hop to the target monitor's
     // corner first so it rescales, then place it using its real new size.
-    if win.scale_factor().is_ok_and(|s| (s - monitor.scale_factor()).abs() > f64::EPSILON) {
+    if win
+        .scale_factor()
+        .is_ok_and(|s| (s - monitor.scale_factor()).abs() > f64::EPSILON)
+    {
         let _ = win.set_position(PhysicalPosition::new(ax, ay));
     }
     let Ok(size) = win.outer_size() else { return };
     let ratio = monitor.scale_factor() / win.scale_factor().unwrap_or(1.0);
-    let (w, h) = ((size.width as f64 * ratio) as i32, (size.height as f64 * ratio) as i32);
+    let (w, h) = (
+        (size.width as f64 * ratio) as i32,
+        (size.height as f64 * ratio) as i32,
+    );
     let x = (cursor.x as i32 + 12).min(ax + aw - w).max(ax);
     // Open above the cursor if there is no room below it.
     let mut y = cursor.y as i32 + 12;
@@ -168,18 +185,23 @@ fn place_popup(app: &AppHandle, win: &tauri::WebviewWindow) {
 }
 
 fn on_some_monitor(app: &AppHandle, x: i32, y: i32) -> bool {
-    app.available_monitors().unwrap_or_default().iter().any(|m| {
-        let a = m.work_area();
-        x >= a.position.x
-            && y >= a.position.y
-            && x < a.position.x + a.size.width as i32
-            && y < a.position.y + a.size.height as i32
-    })
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .any(|m| {
+            let a = m.work_area();
+            x >= a.position.x
+                && y >= a.position.y
+                && x < a.position.x + a.size.width as i32
+                && y < a.position.y + a.size.height as i32
+        })
 }
 
 /// Records where the popup is, so "open where I last left it" can reuse it.
 fn remember_popup_position(app: &AppHandle, win: &tauri::WebviewWindow) {
-    let Ok(pos) = win.outer_position() else { return };
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
     let state = app.state::<AppState>();
     let mut last = state.last_popup_pos.lock().unwrap();
     if *last == Some((pos.x, pos.y)) {
@@ -280,8 +302,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 /// Files that make up a Tucktray data folder. `key.bin` goes last: the move is
 /// retried on the next start until the key is in place.
-const DATA_FILES: [&str; 6] =
-    ["history.db", "history.db-wal", "history.db-shm", "settings.json", "popup-position.json", "key.bin"];
+const DATA_FILES: [&str; 6] = [
+    "history.db",
+    "history.db-wal",
+    "history.db-shm",
+    "settings.json",
+    "popup-position.json",
+    "key.bin",
+];
 
 /// One-time move of data from the roaming folder used by earlier builds.
 /// Runs only while the local folder has no key yet, so it never overwrites
@@ -325,7 +353,8 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
     let first_run = !settings_path.exists();
 
     let settings = Settings::load(&settings_path);
-    let filter = CaptureFilter::new(&settings).or_else(|_| CaptureFilter::new(&Settings::default()))?;
+    let filter =
+        CaptureFilter::new(&settings).or_else(|_| CaptureFilter::new(&Settings::default()))?;
     platform::set_read_private(settings.record_private);
     let vault = Vault::load_or_create(&dir.join("key.bin"), platform::protector().as_ref())?;
     let store = Store::open(&dir.join("history.db"), vault)?;
@@ -425,7 +454,10 @@ pub fn run() {
         .expect("error while building tucktray")
         .run(|_app, event| {
             // Closing the settings window must not quit the tray app.
-            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+            if let RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
                 api.prevent_exit();
             }
         });
