@@ -153,10 +153,10 @@ impl CaptureFilter {
         if text.trim().is_empty() || text.len() > self.max_bytes {
             return false;
         }
-        if let Some(src) = source {
-            if self.apps.contains(&src.to_lowercase()) {
-                return false;
-            }
+        if let Some(src) = source
+            && self.apps.contains(&src.to_lowercase())
+        {
+            return false;
         }
         !self.patterns.iter().any(|r| r.is_match(text))
     }

@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Private, fast clipboard history"
 authors = ["Tucktray contributors"]
 edition = "2024"
+rust-version = "1.88"
 
 [lib]
 # The `_lib` suffix avoids a name clash between the lib and bin on Windows

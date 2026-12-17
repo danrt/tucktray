@@ -324,10 +324,10 @@ fn move_from_roaming(roaming: &std::path::Path, local: &std::path::Path) {
     }
     for name in DATA_FILES {
         let from = roaming.join(name);
-        if from.exists() {
-            if let Err(e) = std::fs::rename(&from, local.join(name)) {
-                eprintln!("tucktray: cannot move {name} out of the roaming folder: {e}");
-            }
+        if from.exists()
+            && let Err(e) = std::fs::rename(&from, local.join(name))
+        {
+            eprintln!("tucktray: cannot move {name} out of the roaming folder: {e}");
         }
     }
     let _ = std::fs::remove_dir(roaming); // only succeeds if now empty
