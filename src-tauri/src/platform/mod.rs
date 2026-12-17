@@ -1,7 +1,7 @@
 //! OS integration. Each platform provides the same free functions:
 //!
 //! - `start_watcher(on_copy)`: calls `on_copy` for every new text copy that
-//!   is not marked sensitive and was not made by clipmem itself
+//!   is not marked sensitive and was not made by Tuck itself
 //! - `set_clipboard_text(text)`: puts text on the clipboard (tagged as ours)
 //! - `foreground_window()` / `paste_into(window)`: remember which window was
 //!   active, then later focus it again and send the paste keystroke
@@ -28,4 +28,4 @@ mod windows;
 pub use self::windows::*;
 
 #[cfg(not(windows))]
-compile_error!("clipmem v1 supports Windows only; the Linux backend is planned");
+compile_error!("Tuck v1 supports Windows only; the Linux backend is planned");

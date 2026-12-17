@@ -52,7 +52,7 @@ type Handler = Box<dyn Fn(Captured) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
 
 struct Formats {
-    /// Set on everything clipmem writes, so the watcher skips it.
+    /// Set on everything Tuck writes, so the watcher skips it.
     own: u32,
     /// Standard opt-out formats used by password managers and similar apps.
     exclude_monitor: u32,
@@ -64,7 +64,7 @@ fn formats() -> &'static Formats {
     static F: OnceLock<Formats> = OnceLock::new();
     F.get_or_init(|| unsafe {
         Formats {
-            own: RegisterClipboardFormatW(w!("ClipmemOwnContent")),
+            own: RegisterClipboardFormatW(w!("TuckOwnContent")),
             exclude_monitor: RegisterClipboardFormatW(w!(
                 "ExcludeClipboardContentFromMonitorProcessing"
             )),
@@ -126,7 +126,7 @@ fn read_capture() -> Option<Captured> {
     }
     // Read the owner before opening: the owner window can go away quickly.
     // Some apps set no owner; the foreground window is then the best guess.
-    // Never attribute a copy to clipmem itself (e.g. settings window in front).
+    // Never attribute a copy to Tuck itself (e.g. settings window in front).
     let source = unsafe { GetClipboardOwner() }
         .ok()
         .or_else(|| Some(unsafe { GetForegroundWindow() }))
@@ -194,7 +194,7 @@ pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Resu
         .spawn(move || unsafe {
             let setup = || -> windows::core::Result<HWND> {
                 let instance = GetModuleHandleW(None)?;
-                let class = w!("ClipmemWatcher");
+                let class = w!("TuckWatcher");
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wnd_proc),
                     hInstance: instance.into(),
@@ -348,7 +348,7 @@ fn take_blob(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
 
 /// Extra entropy so other apps of the same user can't unwrap the key with a
 /// plain `CryptUnprotectData` call without knowing this value.
-const ENTROPY: &[u8] = b"clipmem/v1/history-key";
+const ENTROPY: &[u8] = b"tuck/v1/history-key";
 
 impl SecretProtector for Dpapi {
     fn protect(&self, plain: &[u8]) -> Result<Vec<u8>> {
@@ -358,7 +358,7 @@ impl SecretProtector for Dpapi {
         unsafe {
             CryptProtectData(
                 &input,
-                w!("clipmem history key"),
+                w!("Tuck history key"),
                 Some(&entropy),
                 None,
                 None,

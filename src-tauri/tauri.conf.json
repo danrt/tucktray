@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "clipmem",
+  "productName": "Tuck",
   "version": "0.1.0",
-  "identifier": "dev.clipmem.app",
+  "identifier": "dev.tuck.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "popup",
-        "title": "clipmem",
+        "title": "Tuck",
         "url": "index.html",
         "width": 760,
         "height": 460,

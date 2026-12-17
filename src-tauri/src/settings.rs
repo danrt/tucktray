@@ -67,7 +67,7 @@ impl Settings {
     pub fn load(path: &Path) -> Settings {
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("clipmem: settings file is invalid ({e}); using defaults");
+                eprintln!("tuck: settings file is invalid ({e}); using defaults");
                 Settings::default()
             }),
             Err(_) => Settings::default(),

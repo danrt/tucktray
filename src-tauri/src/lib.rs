@@ -86,11 +86,11 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
     let now = now_ms();
     let mut history = state.history.lock().unwrap();
     if let Err(e) = history.capture(&c.text, c.source.as_deref(), now) {
-        eprintln!("clipmem: could not save copy: {e}");
+        eprintln!("tuck: could not save copy: {e}");
         return;
     }
     if let Err(e) = history.enforce_retention(max_items, max_age, now) {
-        eprintln!("clipmem: retention failed: {e}");
+        eprintln!("tuck: retention failed: {e}");
     }
     drop(history);
     let _ = app.emit(EV_HISTORY_CHANGED, ());
@@ -190,13 +190,13 @@ pub fn open_settings_window(app: &AppHandle) {
         return;
     }
     let built = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
-        .title("clipmem settings")
+        .title("Tuck settings")
         .inner_size(620.0, 720.0)
         .min_inner_size(480.0, 480.0)
         .center()
         .build();
     if let Err(e) = built {
-        eprintln!("clipmem: cannot open settings: {e}");
+        eprintln!("tuck: cannot open settings: {e}");
     }
 }
 
@@ -230,7 +230,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open history", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause recording", true, false, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit clipmem", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Tuck", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &pause, &settings, &sep, &quit])?;
 
@@ -238,7 +238,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     *app.state::<AppState>().pause_item.lock().unwrap() = Some(pause.clone());
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("bundle icon"))
-        .tooltip("clipmem: clipboard history")
+        .tooltip("Tuck: clipboard history")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -265,8 +265,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    // CLIPMEM_DATA_DIR points the app at another history (tests, benchmarks).
-    let dir = match std::env::var_os("CLIPMEM_DATA_DIR") {
+    // TUCK_DATA_DIR points the app at another history (tests, benchmarks).
+    let dir = match std::env::var_os("TUCK_DATA_DIR") {
         Some(d) => PathBuf::from(d),
         None => app.path().app_data_dir()?,
     };
@@ -302,7 +302,7 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 
     let shortcut_ok = apply_shortcut(&handle, &shortcut, None);
     if let Err(e) = &shortcut_ok {
-        eprintln!("clipmem: {e}");
+        eprintln!("tuck: {e}");
     }
     let _ = apply_autostart(&handle, start_at_login);
 
@@ -371,7 +371,7 @@ pub fn run() {
             commands::open_settings,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building clipmem")
+        .expect("error while building tuck")
         .run(|_app, event| {
             // Closing the settings window must not quit the tray app.
             if let RunEvent::ExitRequested { api, code: None, .. } = event {

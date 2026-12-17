@@ -1,4 +1,4 @@
-# clipmem
+# Tuck
 
 Private, fast clipboard history for Windows (Linux planned).
 
@@ -25,7 +25,7 @@ Private, fast clipboard history for Windows (Linux planned).
 
 ## Privacy and security
 
-- History is stored in `%APPDATA%\dev.clipmem.app\history.db`. Each item's text and
+- History is stored in `%APPDATA%\dev.tuck.app\history.db`. Each item's text and
   source app are encrypted with XChaCha20-Poly1305; duplicates are found by a keyed
   BLAKE3 fingerprint, so no plaintext or plain hash is written to disk.
 - The encryption key (`key.bin`) is protected with Windows DPAPI and only opens for
@@ -36,7 +36,7 @@ Private, fast clipboard history for Windows (Linux planned).
 - You can also exclude apps by program name and text by regular expression.
 - "Pause recording" in the tray menu stops recording until you resume.
 - The app has no network code. The web UI runs under a strict CSP and can only call
-  clipmem's own commands.
+  Tuck's own commands.
 
 ## Development
 
