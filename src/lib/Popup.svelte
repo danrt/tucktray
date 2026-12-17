@@ -234,7 +234,7 @@
         Recording paused: resume
       </button>
     {:else if status}
-      <span class="count">{status.count} {status.count === 1 ? "item" : "items"}</span>
+      <span class="count">{status.count.toLocaleString()} {status.count === 1 ? "item" : "items"}</span>
     {/if}
     <button class="icon" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => api.openSettings()}>
       <svg viewBox="0 0 16 16" aria-hidden="true">
