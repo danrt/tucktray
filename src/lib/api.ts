@@ -24,6 +24,7 @@ export interface Settings {
   popupPosition: "cursor" | "last";
   showPreview: boolean;
   autoUpdate: boolean;
+  terminalApps: string[];
 }
 
 export interface UpdateInfo {
@@ -49,6 +50,7 @@ export interface Status {
   canPlaceWindows: boolean;
   /** False where the app behind a copy is unknown (Wayland): ignoring apps by name does nothing. */
   knowsCopySource: boolean;
+  pasteKeysPerApp: boolean;
   platform: "windows" | "linux";
 }
 

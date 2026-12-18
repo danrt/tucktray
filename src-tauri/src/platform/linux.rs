@@ -4,9 +4,11 @@
 //! The history key is protected by the desktop keyring ([`keyring`]), and
 //! pasting goes through the RemoteDesktop portal ([`paste`]).
 
+mod cosmic_toplevel;
 mod dialogs;
 mod keyring;
 mod paste;
+mod terminal;
 mod wayland;
 
 pub use dialogs::{notify_error, show_fatal_error};
@@ -27,6 +29,13 @@ pub fn knows_copy_source() -> bool {
     false
 }
 
+/// True once the compositor has offered the active-window protocol.
+pub fn paste_keys_per_app() -> bool {
+    wayland::tracks_active_app()
+}
+
+pub use terminal::set_user_list as set_terminal_apps;
+
 /// Wayland has no API for an app to grab a key combination (the
 /// GlobalShortcuts portal is missing on COSMIC and older desktops), and the
 /// X11 shortcut library only sees keys typed into XWayland windows.
@@ -38,10 +47,14 @@ pub fn init(data_dir: &std::path::Path) {
     paste::set_data_dir(data_dir);
 }
 
-/// Wayland does not tell clients which window is active, and the compositor
-/// refocuses it on its own when the popup hides. The handle is a placeholder
-/// meaning "the window that had focus".
+/// Wayland does not give clients a handle to the active window, and the
+/// compositor refocuses it on its own when the popup hides. The handle is a
+/// placeholder meaning "the window that had focus".
+///
+/// Called as the popup opens, so this is also where the active app (when the
+/// compositor reports it) is noted for the paste to pick its keys.
 pub fn foreground_window() -> Option<WindowHandle> {
+    paste::set_target_app(wayland::active_app());
     Some(WindowHandle(0))
 }
 

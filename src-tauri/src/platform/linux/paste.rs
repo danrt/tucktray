@@ -3,7 +3,11 @@
 //!
 //! - when the popup hides, the compositor gives focus back to the window
 //!   that had it before;
-//! - the RemoteDesktop portal then sends Ctrl+V as if typed.
+//! - the RemoteDesktop portal then sends Ctrl+V as if typed, or
+//!   Ctrl+Shift+V when that window is a terminal (where Ctrl+V is a
+//!   terminal control key, not paste; see `terminal.rs`). The app is known
+//!   where the compositor reports the active window (COSMIC); elsewhere it
+//!   is always Ctrl+V.
 //!
 //! The portal asks the user once. The permission is kept with a restore
 //! token in the data folder, so later sessions start without a dialog. One
@@ -35,11 +39,37 @@ const DIALOG_SHOWN_AFTER: Duration = Duration::from_millis(500);
 /// ...and focus then needs a moment to return from it.
 const AFTER_DIALOG: Duration = Duration::from_millis(400);
 
-// X keysyms (layout-independent) and evdev keycodes (fallback).
-const XK_CONTROL_L: i32 = 0xffe3;
-const XK_V: i32 = 0x76;
-const KEY_LEFTCTRL: i32 = 29;
-const KEY_V: i32 = 47;
+/// A key as an X keysym (layout-independent) and an evdev keycode (the
+/// fallback for portals that only take keycodes).
+#[derive(Clone, Copy)]
+struct Key {
+    keysym: i32,
+    keycode: i32,
+}
+
+const CTRL: Key = Key {
+    keysym: 0xffe3, // Control_L
+    keycode: 29,    // KEY_LEFTCTRL
+};
+const SHIFT: Key = Key {
+    keysym: 0xffe1, // Shift_L
+    keycode: 42,    // KEY_LEFTSHIFT
+};
+const V: Key = Key {
+    keysym: 0x76, // v
+    keycode: 47,  // KEY_V
+};
+
+/// Modifiers held around the V key.
+const CTRL_V: &[Key] = &[CTRL];
+const CTRL_SHIFT_V: &[Key] = &[CTRL, SHIFT];
+
+/// The app that was active when the popup opened; it gets the paste.
+static TARGET_APP: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_target_app(app_id: Option<String>) {
+    *TARGET_APP.lock().unwrap() = app_id;
+}
 
 static TOKEN_PATH: OnceLock<PathBuf> = OnceLock::new();
 /// The user declined the portal dialog during this run.
@@ -55,13 +85,17 @@ pub fn set_data_dir(dir: &Path) {
     let _ = TOKEN_PATH.set(dir.join(TOKEN_FILE));
 }
 
-/// Sends Ctrl+V to whatever window gets focus once the popup is hidden.
+/// Sends the paste keys to whatever window gets focus once the popup hides.
 pub fn paste() -> Result<()> {
     if DECLINED.load(Ordering::Relaxed) {
         return Err(Error::Clipboard(
             "pasting was not allowed; restart Tucktray to be asked again".into(),
         ));
     }
+    let modifiers = match TARGET_APP.lock().unwrap().as_deref() {
+        Some(app) if super::terminal::is_terminal(app) => CTRL_SHIFT_V,
+        _ => CTRL_V,
+    };
     thread::sleep(SETTLE);
     // The lock is held across awaits on purpose: pastes run one at a time
     // (two first pastes must not open two dialogs). It is only taken here,
@@ -70,14 +104,14 @@ pub fn paste() -> Result<()> {
     tauri::async_runtime::block_on(async {
         let mut live = LIVE.lock().unwrap();
         if let Some(l) = live.as_ref()
-            && send_ctrl_v(l).await.is_ok()
+            && send_paste(l, modifiers).await.is_ok()
         {
             return Ok(());
         }
         // No session yet, or it ended (revoked, portal restarted): start one.
         *live = None;
         let l = start().await?;
-        send_ctrl_v(&l)
+        send_paste(&l, modifiers)
             .await
             .map_err(|e| Error::Clipboard(format!("the paste keystroke failed: {e}")))?;
         *live = Some(l);
@@ -136,33 +170,35 @@ async fn start() -> Result<Live> {
     Ok(Live { proxy, session })
 }
 
-async fn send_ctrl_v(l: &Live) -> ashpd::Result<()> {
-    if press(l, XK_CONTROL_L, XK_V, true).await.is_ok() {
+async fn send_paste(l: &Live, modifiers: &[Key]) -> ashpd::Result<()> {
+    if press(l, modifiers, true).await.is_ok() {
         return Ok(());
     }
-    // Some portals only take keycodes. Make sure Ctrl is not left held.
-    let _ = l
-        .proxy
-        .notify_keyboard_keysym(&l.session, XK_CONTROL_L, KeyState::Released)
-        .await;
-    press(l, KEY_LEFTCTRL, KEY_V, false).await
+    // Some portals only take keycodes. Make sure no modifier is left held.
+    for m in modifiers {
+        let _ = l
+            .proxy
+            .notify_keyboard_keysym(&l.session, m.keysym, KeyState::Released)
+            .await;
+    }
+    press(l, modifiers, false).await
 }
 
-async fn press(l: &Live, ctrl: i32, v: i32, keysym: bool) -> ashpd::Result<()> {
-    let steps = [
-        (ctrl, KeyState::Pressed),
-        (v, KeyState::Pressed),
-        (v, KeyState::Released),
-        (ctrl, KeyState::Released),
-    ];
+/// Holds `modifiers` (in order), taps V, then releases them (in reverse).
+async fn press(l: &Live, modifiers: &[Key], by_keysym: bool) -> ashpd::Result<()> {
+    let steps = modifiers
+        .iter()
+        .map(|&k| (k, KeyState::Pressed))
+        .chain([(V, KeyState::Pressed), (V, KeyState::Released)])
+        .chain(modifiers.iter().rev().map(|&k| (k, KeyState::Released)));
     for (key, state) in steps {
-        if keysym {
+        if by_keysym {
             l.proxy
-                .notify_keyboard_keysym(&l.session, key, state)
+                .notify_keyboard_keysym(&l.session, key.keysym, state)
                 .await?;
         } else {
             l.proxy
-                .notify_keyboard_keycode(&l.session, key, state)
+                .notify_keyboard_keycode(&l.session, key.keycode, state)
                 .await?;
         }
     }

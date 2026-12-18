@@ -53,7 +53,10 @@ Settings shows the exact command to use, with a Copy button.
 - The desktop decides where the popup opens, so it can't open next to the pointer.
 - Wayland does not say which app made a copy, so you can't exclude apps by name. Use
   ignore patterns or pause recording instead.
-- Pasting sends Ctrl+V, so it doesn't work in terminals, which paste with Ctrl+Shift+V.
+- Terminals paste with Ctrl+Shift+V. Tucktray sends that to terminals where the desktop
+  says which app is active, which COSMIC does. It recognises most terminals itself, and
+  you can add others in Settings. Elsewhere it sends Ctrl+V, so for a terminal, choose
+  the item with Shift+Enter and paste it yourself.
 - A popup opened from the tray menu only copies the item you choose.
 
 ## Privacy and security
@@ -119,8 +122,9 @@ Some Linux tests use the real desktop, so they only run when asked:
 - `src-tauri/src/history.rs`: in-memory history, search, retention
 - `src-tauri/src/settings.rs`: settings and capture filters
 - `src-tauri/src/platform/`: OS layer: `windows.rs`, and `linux.rs` with `linux/`
-  (`wayland.rs` clipboard, `keyring.rs` key protection, `paste.rs` portal paste,
-  `dialogs.rs` error dialog and notifications)
+  (`wayland.rs` clipboard and active app, `keyring.rs` key protection, `paste.rs`
+  portal paste, `terminal.rs` terminal detection, `dialogs.rs` error dialog and
+  notifications)
 - `src-tauri/src/lib.rs`, `commands.rs`: tray, shortcut, windows, UI commands
 - `src-tauri/src/updates.rs`: update checks and install
 - `src/lib/Popup.svelte`, `src/lib/Settings.svelte`: the two windows

@@ -13,6 +13,9 @@
 //! - `can_place_windows()`: whether the app may read the pointer position
 //!   and move its own windows (not on Wayland, where the compositor does)
 //! - `knows_copy_source()`: whether `Captured::source` can be filled in
+//! - `paste_keys_per_app()` / `set_terminal_apps(apps)`: whether the paste
+//!   keys depend on the target app (Ctrl+Shift+V for terminals, on Linux),
+//!   and the apps the user added to the built-in terminal detection
 //! - `show_fatal_error(msg)` / `notify_error(summary, body)`: messages for
 //!   when no Tucktray window is open (startup failure, failed paste)
 //! - `app_shortcuts_work()`: whether an app can register a global shortcut;

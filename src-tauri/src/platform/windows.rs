@@ -338,6 +338,13 @@ pub fn knows_copy_source() -> bool {
     true
 }
 
+/// Windows terminals take Ctrl+V, so the paste keys never change.
+pub fn paste_keys_per_app() -> bool {
+    false
+}
+
+pub fn set_terminal_apps(_apps: &[String]) {}
+
 /// A blocking error box, for failures that stop Tucktray from starting.
 pub fn show_fatal_error(message: &str) {
     let text = windows::core::HSTRING::from(format!("Tucktray cannot start.\n\n{message}"));

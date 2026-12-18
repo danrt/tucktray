@@ -7,6 +7,7 @@
   let saved = $state<Settings | null>(null);
   let form = $state<Settings | null>(null);
   let apps = $state("");
+  let terminals = $state("");
   let patterns = $state("");
   let recording = $state(false);
   let notice = $state<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -21,13 +22,19 @@
     saved = s;
     form = structuredClone(s);
     apps = s.ignoreApps.join("\n");
+    terminals = s.terminalApps.join("\n");
     patterns = s.ignorePatterns.join("\n");
   }
 
   const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
   const current = $derived(
-    form && { ...form, ignoreApps: lines(apps), ignorePatterns: lines(patterns) },
+    form && {
+      ...form,
+      ignoreApps: lines(apps),
+      ignorePatterns: lines(patterns),
+      terminalApps: lines(terminals),
+    },
   );
   const dirty = $derived(JSON.stringify(current) !== JSON.stringify(saved));
 
@@ -181,6 +188,15 @@
         </div>
         <input type="checkbox" class="switch" bind:checked={form.pasteOnSelect} />
       </label>
+      {#if form.pasteOnSelect && status?.pasteKeysPerApp}
+        <label class="stack">
+          <span class="label">Also paste with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd> into</span>
+          <span class="help">Terminals paste with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd>, and Tucktray recognises most of them. Add any it misses here, one app ID per line: the name of the app's <code>.desktop</code> file without the extension.</span>
+          <textarea rows="3" spellcheck="false" bind:value={terminals}></textarea>
+        </label>
+      {:else if form.pasteOnSelect && status?.platform === "linux"}
+        <p class="stack help">This desktop doesn't say which app is active, so Tucktray always pastes with <kbd>Ctrl</kbd> <kbd>V</kbd>. For a terminal, choose the item with <kbd>Shift</kbd> <kbd>Enter</kbd> and paste with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd>.</p>
+      {/if}
       <label class="field">
         <span class="label">Start Tucktray when I sign in</span>
         <input type="checkbox" class="switch" bind:checked={form.startAtLogin} />

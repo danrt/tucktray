@@ -34,6 +34,9 @@ pub struct Settings {
     pub show_preview: bool,
     /// Look for new versions in the background (installing always asks).
     pub auto_update: bool,
+    /// App ids that paste with Ctrl+Shift+V, besides the terminals Tucktray
+    /// recognises itself (Linux).
+    pub terminal_apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +81,7 @@ impl Default for Settings {
             start_at_login: false,
             show_preview: true,
             auto_update: true,
+            terminal_apps: Vec::new(),
             popup_position: PopupPosition::Cursor,
         }
     }

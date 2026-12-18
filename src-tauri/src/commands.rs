@@ -110,6 +110,7 @@ pub fn save_settings(
     new.save(&state.settings_path)?;
     *state.filter.lock().unwrap() = filter;
     platform::set_read_private(new.record_private);
+    platform::set_terminal_apps(&new.terminal_apps);
     *state.settings.lock().unwrap() = new.clone();
     if new.show_preview != old.show_preview {
         apply_popup_size(&app, new.show_preview);
@@ -142,6 +143,9 @@ pub struct Status {
     /// False where the app behind a copy is unknown: ignoring apps by name
     /// has no effect there.
     knows_copy_source: bool,
+    /// True where terminals get Ctrl+Shift+V because the target app is
+    /// known; the terminal-apps setting only matters then.
+    paste_keys_per_app: bool,
     /// `windows` or `linux`, for wording that depends on the OS.
     platform: &'static str,
 }
@@ -159,6 +163,7 @@ pub fn get_status(state: State<AppState>) -> Status {
         toggle_command: crate::toggle_command(),
         can_place_windows: platform::can_place_windows(),
         knows_copy_source: platform::knows_copy_source(),
+        paste_keys_per_app: platform::paste_keys_per_app(),
         platform: std::env::consts::OS,
     }
 }

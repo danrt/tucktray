@@ -452,6 +452,7 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     let filter =
         CaptureFilter::new(&settings).or_else(|_| CaptureFilter::new(&Settings::default()))?;
     platform::set_read_private(settings.record_private);
+    platform::set_terminal_apps(&settings.terminal_apps);
     let vault = Vault::load_or_create(&dir.join("key.bin"), platform::protector().as_ref())?;
     let store = Store::open(&dir.join("history.db"), vault)?;
     let mut history = History::new(store)?;
