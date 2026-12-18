@@ -55,7 +55,9 @@ jobs:
         uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
-          args: --latest --strip all
+          # cliff.toml ignores pre-release tags, so a pre-release gets the
+          # commits since the last full release.
+          args: ${{ contains(github.ref_name, '-') && '--unreleased' || '--latest' }} --strip all
 
       # Hand-written notes in docs/releases/<tag>.md win over the commit list.
       # Their first paragraph is the one-line summary the app shows for an update.
