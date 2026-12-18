@@ -396,6 +396,13 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
         }
     };
     std::fs::create_dir_all(&dir)?;
+    // Owner-only, whatever the umask: the files are encrypted, but nobody
+    // else should be able to read, swap or delete them.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     let settings_path = dir.join("settings.json");
     let first_run = !settings_path.exists();
 

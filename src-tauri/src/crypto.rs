@@ -87,7 +87,7 @@ impl Vault {
     }
 }
 
-fn random_bytes(buf: &mut [u8]) -> Result<()> {
+pub(crate) fn random_bytes(buf: &mut [u8]) -> Result<()> {
     getrandom::fill(buf).map_err(|e| Error::Crypto(format!("OS random source failed: {e}")))
 }
 

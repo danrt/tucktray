@@ -1,10 +1,11 @@
 //! Linux backend. The clipboard goes through the Wayland data-control
 //! protocol ([`wayland`]); X11 sessions are not supported yet.
 //!
-//! Still to come: the keyring-backed key protector and pasting into the
-//! previous window. Until then `protector()` refuses (so no key is ever
-//! written unprotected) and selecting an item only copies it.
+//! The history key is protected by the desktop keyring ([`keyring`]).
+//! Still to come: pasting into the previous window; until then selecting an
+//! item only copies it.
 
+mod keyring;
 mod wayland;
 
 pub use wayland::{set_clipboard_text, set_read_private, start_watcher};
@@ -31,26 +32,5 @@ pub fn paste_into(_target: WindowHandle) -> Result<()> {
 }
 
 pub fn protector() -> Box<dyn SecretProtector> {
-    Box::new(NoKeyring)
-}
-
-/// Placeholder until the Secret Service protector lands: refuses rather than
-/// writing the history key to disk unprotected.
-struct NoKeyring;
-
-impl SecretProtector for NoKeyring {
-    fn protect(&self, _plain: &[u8]) -> Result<Vec<u8>> {
-        Err(Self::error())
-    }
-    fn unprotect(&self, _sealed: &[u8]) -> Result<Vec<u8>> {
-        Err(Self::error())
-    }
-}
-
-impl NoKeyring {
-    fn error() -> Error {
-        Error::Crypto(
-            "protecting the history key with the Linux keyring is not implemented yet".into(),
-        )
-    }
+    Box::new(keyring::SecretService::new())
 }
