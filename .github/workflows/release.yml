@@ -75,6 +75,9 @@ jobs:
           "summary<<$d`n$summary`n$d" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       # Reuses the draft if this tag already has one (a re-run of the workflow).
+      # A tag with a pre-release part (v0.3.0-1) makes a pre-release, which
+      # installed copies never see: they read the latest full release. MSI
+      # only takes a numeric pre-release part, so not v0.3.0-rc.1.
       - name: Create the draft release
         id: draft
         env:
@@ -85,7 +88,7 @@ jobs:
             --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" | head -n1)
           if [ -z "$id" ]; then
             id=$(jq -n --arg tag "$TAG" --rawfile body release-body.md \
-              '{tag_name: $tag, name: ("Tucktray " + $tag), body: $body, draft: true, prerelease: false, target_commitish: "main"}' \
+              '{tag_name: $tag, name: ("Tucktray " + $tag), body: $body, draft: true, prerelease: ($tag | contains("-")), target_commitish: "main"}' \
               | gh api "repos/$RELEASES_REPO/releases" --input - --jq .id)
           fi
           [ -n "$id" ] || { echo "could not create the draft release"; exit 1; }
