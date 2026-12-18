@@ -184,6 +184,9 @@ pub fn apply_popup_size(app: &AppHandle, show_preview: bool) {
 
 /// Moves the window back inside the work area of the monitor it is on.
 fn keep_on_screen(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if !platform::can_place_windows() {
+        return;
+    }
     let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
         return;
     };
@@ -202,6 +205,9 @@ fn keep_on_screen(app: &AppHandle, win: &tauri::WebviewWindow) {
 
 /// Moves the (hidden) popup to where it should open, per the settings.
 fn place_popup(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if !platform::can_place_windows() {
+        return; // the compositor decides
+    }
     let state = app.state::<AppState>();
     let mode = state.settings.lock().unwrap().popup_position;
     if mode == PopupPosition::Last {
@@ -261,6 +267,9 @@ fn on_some_monitor(app: &AppHandle, x: i32, y: i32) -> bool {
 
 /// Records where the popup is, so "open where I last left it" can reuse it.
 fn remember_popup_position(app: &AppHandle, win: &tauri::WebviewWindow) {
+    if !platform::can_place_windows() {
+        return;
+    }
     let Ok(pos) = win.outer_position() else {
         return;
     };

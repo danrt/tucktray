@@ -45,6 +45,8 @@ export interface Status {
   /** False where apps cannot register a shortcut (Wayland): the user binds `toggleCommand` instead. */
   appShortcuts: boolean;
   toggleCommand: string;
+  /** False where the compositor places windows (Wayland): popup position can't be chosen. */
+  canPlaceWindows: boolean;
 }
 
 export const api = {

@@ -158,13 +158,15 @@
           </button>
         </div>
       {/if}
-      <fieldset class="field">
-        <legend class="label">Open the history</legend>
-        <div class="choices">
-          <label><input type="radio" bind:group={form.popupPosition} value="cursor" /> Next to the mouse pointer</label>
-          <label><input type="radio" bind:group={form.popupPosition} value="last" /> Where I last left it</label>
-        </div>
-      </fieldset>
+      {#if status?.canPlaceWindows !== false}
+        <fieldset class="field">
+          <legend class="label">Open the history</legend>
+          <div class="choices">
+            <label><input type="radio" bind:group={form.popupPosition} value="cursor" /> Next to the mouse pointer</label>
+            <label><input type="radio" bind:group={form.popupPosition} value="last" /> Where I last left it</label>
+          </div>
+        </fieldset>
+      {/if}
       <label class="field">
         <div>
           <span class="label">Show the full text next to the list</span>

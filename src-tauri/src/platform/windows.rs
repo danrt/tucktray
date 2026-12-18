@@ -334,6 +334,10 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
 
 pub fn init(_data_dir: &std::path::Path) {}
 
+pub fn can_place_windows() -> bool {
+    true
+}
+
 pub fn app_shortcuts_work() -> bool {
     true
 }

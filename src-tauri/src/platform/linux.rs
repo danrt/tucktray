@@ -13,6 +13,12 @@ pub use wayland::{set_clipboard_text, set_read_private, start_watcher};
 use super::WindowHandle;
 use crate::{crypto::SecretProtector, error::Result};
 
+/// Wayland clients cannot see the pointer outside their windows or position
+/// their own windows; the compositor places the popup.
+pub fn can_place_windows() -> bool {
+    false
+}
+
 /// Wayland has no API for an app to grab a key combination (the
 /// GlobalShortcuts portal is missing on COSMIC and older desktops), and the
 /// X11 shortcut library only sees keys typed into XWayland windows.

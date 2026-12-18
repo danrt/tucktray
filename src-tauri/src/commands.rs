@@ -135,6 +135,9 @@ pub struct Status {
     /// `toggle_command` in the desktop's keyboard settings.
     app_shortcuts: bool,
     toggle_command: String,
+    /// False where the compositor places windows: the popup-position
+    /// setting has no effect there.
+    can_place_windows: bool,
 }
 
 #[tauri::command]
@@ -148,6 +151,7 @@ pub fn get_status(state: State<AppState>) -> Status {
         show_preview: s.show_preview,
         app_shortcuts: platform::app_shortcuts_work(),
         toggle_command: crate::toggle_command(),
+        can_place_windows: platform::can_place_windows(),
     }
 }
 

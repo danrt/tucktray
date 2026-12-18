@@ -10,6 +10,8 @@
 //!   Wayland the handle is a placeholder: the compositor refocuses it)
 //! - `is_own_window(window)`: whether a window belongs to this process
 //! - `protector()`: the OS secret store used to wrap the encryption keys
+//! - `can_place_windows()`: whether the app may read the pointer position
+//!   and move its own windows (not on Wayland, where the compositor does)
 //! - `app_shortcuts_work()`: whether an app can register a global shortcut;
 //!   if not, the user binds `tucktray --toggle` in the desktop's settings
 //!
