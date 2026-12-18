@@ -4601,6 +4601,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "getrandom 0.3.4",
+ "gtk",
  "oo7",
  "regex",
  "rusqlite",
@@ -4619,6 +4620,7 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "windows 0.101.0",
+ "zbus",
 ]
 
 [[package]]

@@ -47,6 +47,7 @@ pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: boo
         std::thread::spawn(move || {
             if let Err(e) = platform::paste_into(target) {
                 eprintln!("tucktray: paste failed: {e}");
+                platform::notify_error("Tucktray could not paste", &e.to_string());
             }
         });
     }
@@ -138,6 +139,11 @@ pub struct Status {
     /// False where the compositor places windows: the popup-position
     /// setting has no effect there.
     can_place_windows: bool,
+    /// False where the app behind a copy is unknown: ignoring apps by name
+    /// has no effect there.
+    knows_copy_source: bool,
+    /// `windows` or `linux`, for wording that depends on the OS.
+    platform: &'static str,
 }
 
 #[tauri::command]
@@ -152,6 +158,8 @@ pub fn get_status(state: State<AppState>) -> Status {
         app_shortcuts: platform::app_shortcuts_work(),
         toggle_command: crate::toggle_command(),
         can_place_windows: platform::can_place_windows(),
+        knows_copy_source: platform::knows_copy_source(),
+        platform: std::env::consts::OS,
     }
 }
 

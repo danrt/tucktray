@@ -47,6 +47,9 @@ export interface Status {
   toggleCommand: string;
   /** False where the compositor places windows (Wayland): popup position can't be chosen. */
   canPlaceWindows: boolean;
+  /** False where the app behind a copy is unknown (Wayland): ignoring apps by name does nothing. */
+  knowsCopySource: boolean;
+  platform: "windows" | "linux";
 }
 
 export const api = {

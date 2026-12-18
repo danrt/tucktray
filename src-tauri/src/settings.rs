@@ -46,6 +46,24 @@ pub enum PopupPosition {
     Last,
 }
 
+/// Password managers whose copies are never recorded. Only Windows says which
+/// app made a copy; on Wayland the list would do nothing.
+fn default_ignore_apps() -> Vec<String> {
+    if cfg!(windows) {
+        [
+            "1Password.exe",
+            "Bitwarden.exe",
+            "KeePass.exe",
+            "KeePassXC.exe",
+            "Dashlane.exe",
+        ]
+        .map(String::from)
+        .to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -54,15 +72,7 @@ impl Default for Settings {
             max_items: 1000,
             max_age_days: 0,
             max_text_kb: 1024,
-            ignore_apps: [
-                "1Password.exe",
-                "Bitwarden.exe",
-                "KeePass.exe",
-                "KeePassXC.exe",
-                "Dashlane.exe",
-            ]
-            .map(String::from)
-            .to_vec(),
+            ignore_apps: default_ignore_apps(),
             ignore_patterns: Vec::new(),
             record_private: false,
             start_at_login: false,
@@ -174,8 +184,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn default_ignore_list_only_on_windows() {
+        assert_eq!(Settings::default().ignore_apps.is_empty(), !cfg!(windows));
+    }
+
+    #[test]
     fn filter_rules() {
         let s = Settings {
+            ignore_apps: vec!["KeePassXC.exe".into()],
             ignore_patterns: vec![r"^sk-[A-Za-z0-9]{20,}$".into()],
             max_text_kb: 1,
             ..Settings::default()

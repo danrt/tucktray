@@ -410,7 +410,18 @@ fn move_from_roaming(roaming: &std::path::Path, local: &std::path::Path) {
     let _ = std::fs::remove_dir(roaming); // only succeeds if now empty
 }
 
+/// Runs [`try_setup`]. A failure there would otherwise be a panic, which
+/// release builds turn into a silent abort: show it, then quit.
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if let Err(e) = try_setup(app) {
+        eprintln!("tucktray: cannot start: {e}");
+        platform::show_fatal_error(&e.to_string());
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     // TUCKTRAY_DATA_DIR points the app at another history (tests, benchmarks).
     let dir = match std::env::var_os("TUCKTRAY_DATA_DIR") {

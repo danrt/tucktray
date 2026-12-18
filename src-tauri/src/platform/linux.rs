@@ -4,10 +4,12 @@
 //! The history key is protected by the desktop keyring ([`keyring`]), and
 //! pasting goes through the RemoteDesktop portal ([`paste`]).
 
+mod dialogs;
 mod keyring;
 mod paste;
 mod wayland;
 
+pub use dialogs::{notify_error, show_fatal_error};
 pub use wayland::{set_clipboard_text, set_read_private, start_watcher};
 
 use super::WindowHandle;
@@ -16,6 +18,12 @@ use crate::{crypto::SecretProtector, error::Result};
 /// Wayland clients cannot see the pointer outside their windows or position
 /// their own windows; the compositor places the popup.
 pub fn can_place_windows() -> bool {
+    false
+}
+
+/// Wayland does not say which app made a copy, so copies can't be excluded
+/// by app name.
+pub fn knows_copy_source() -> bool {
     false
 }
 

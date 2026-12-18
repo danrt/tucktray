@@ -132,7 +132,7 @@
 {#if form}
   <div class="page">
     <h1>Tucktray settings</h1>
-    <p class="lede">Your history stays on this computer, encrypted with a key tied to your Windows account. It is never sent anywhere; the only thing Tucktray fetches from the internet is the update check, which you can turn off below.</p>
+    <p class="lede">Your history stays on this computer, encrypted with a key {status?.platform === "linux" ? "kept in your desktop keyring" : "tied to your Windows account"}. It is never sent anywhere; the only thing Tucktray fetches from the internet is the update check, which you can turn off below.</p>
 
     <section>
       <h2>Opening the history</h2>
@@ -217,15 +217,23 @@
       <label class="field">
         <div>
           <span class="label">Record copies that apps mark as private</span>
-          <p class="help">Password managers mark copied passwords as private. When off, those copies are skipped. Apps listed below are skipped either way.</p>
+          {#if status?.knowsCopySource === false}
+            <p class="help">Some password managers, such as KeePassXC, mark copied passwords as private. When off, those copies are skipped.</p>
+          {:else}
+            <p class="help">Password managers mark copied passwords as private. When off, those copies are skipped. Apps listed below are skipped either way.</p>
+          {/if}
         </div>
         <input type="checkbox" class="switch" bind:checked={form.recordPrivate} />
       </label>
-      <label class="stack">
-        <span class="label">Never record copies from these apps</span>
-        <span class="help">One program file name per line, for example <code>KeePassXC.exe</code>.</span>
-        <textarea rows="5" spellcheck="false" bind:value={apps}></textarea>
-      </label>
+      {#if status?.knowsCopySource === false}
+        <p class="stack help">This desktop doesn't tell apps which program made a copy, so copies can't be skipped by app. To keep something out, add a pattern below or pause recording from the tray menu.</p>
+      {:else}
+        <label class="stack">
+          <span class="label">Never record copies from these apps</span>
+          <span class="help">One program file name per line, for example <code>KeePassXC.exe</code>.</span>
+          <textarea rows="5" spellcheck="false" bind:value={apps}></textarea>
+        </label>
+      {/if}
       <label class="stack">
         <span class="label">Never record text matching</span>
         <span class="help">One regular expression per line, for example <code>^sk-[A-Za-z0-9]{"{"}20,{"}"}$</code> for API keys.</span>

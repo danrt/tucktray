@@ -40,9 +40,9 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
-                GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, KillTimer, MSG,
-                RegisterClassW, SetForegroundWindow, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE,
-                WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
+                GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, KillTimer, MB_ICONERROR,
+                MB_OK, MSG, MessageBoxW, RegisterClassW, SetForegroundWindow, SetTimer,
+                WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
             },
         },
     },
@@ -333,6 +333,19 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
 }
 
 pub fn init(_data_dir: &std::path::Path) {}
+
+pub fn knows_copy_source() -> bool {
+    true
+}
+
+/// A blocking error box, for failures that stop Tucktray from starting.
+pub fn show_fatal_error(message: &str) {
+    let text = windows::core::HSTRING::from(format!("Tucktray cannot start.\n\n{message}"));
+    unsafe { MessageBoxW(None, &text, w!("Tucktray"), MB_OK | MB_ICONERROR) };
+}
+
+/// Paste failures on Windows are rare (focus moved away) and stay quiet.
+pub fn notify_error(_summary: &str, _body: &str) {}
 
 pub fn can_place_windows() -> bool {
     true
