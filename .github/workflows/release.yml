@@ -1,9 +1,14 @@
 name: Release
 
-# Push a tag like v0.2.0 to build signed installers and open a draft release
-# in the public danrt/tucktray-releases repository. Publishing that draft is
-# what makes installed copies offer the update (they read latest.json from the
-# latest published release). The tag must match src-tauri/tauri.conf.json.
+# Push a tag like v0.3.0 to build signed installers for Windows (MSI, NSIS)
+# and Linux (deb, rpm, AppImage) and open a draft release in the public
+# danrt/tucktray-releases repository. Publishing that draft is what makes
+# installed copies offer the update (they read latest.json from the latest
+# published release). The tag must match src-tauri/tauri.conf.json.
+#
+# prepare creates the draft once; the build jobs upload into it; latest-json
+# writes the updater manifest at the end, so parallel builds never race on
+# creating the release or on editing latest.json.
 #
 # Secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 # sign the update packages; RELEASES_TOKEN is a fine-grained token with
@@ -15,31 +20,35 @@ on:
 permissions:
   contents: read # the release goes to the other repo, using RELEASES_TOKEN
 
+env:
+  RELEASES_REPO: danrt/tucktray-releases
+
 jobs:
-  release:
-    name: Build installers and draft the release
-    runs-on: windows-latest
+  prepare:
+    name: Check the tag and draft the release
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
+      summary: ${{ steps.body.outputs.summary }}
     steps:
       - name: Check the release secrets are set
-        shell: pwsh
         env:
           HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
           HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
-          if ($env:HAS_TOKEN -ne 'true') { throw "Secret RELEASES_TOKEN is missing (see the comment at the top of release.yml)" }
-          if ($env:HAS_KEY -ne 'true') { throw "Secret TAURI_SIGNING_PRIVATE_KEY is missing" }
+          [ "$HAS_TOKEN" = true ] || { echo "Secret RELEASES_TOKEN is missing (see the comment at the top of release.yml)"; exit 1; }
+          [ "$HAS_KEY" = true ] || { echo "Secret TAURI_SIGNING_PRIVATE_KEY is missing"; exit 1; }
 
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the changelog needs the full history and tags
 
       - name: Check the tag matches the app version
-        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ("v$version" -ne "${{ github.ref_name }}") {
-            throw "Tag ${{ github.ref_name }} does not match the app version $version in tauri.conf.json"
-          }
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          [ "v$version" = "$TAG" ] || { echo "Tag $TAG does not match the app version $version in tauri.conf.json"; exit 1; }
 
       - name: Write release notes from the commits
         id: notes
@@ -61,9 +70,44 @@ jobs:
           $text = if (Test-Path $file) { (Get-Content $file -Raw).Trim() } else { "$env:CLIFF_NOTES".Trim() }
           $summary = ($text -split '\r?\n\s*\r?\n')[0].Trim()
           if (-not (Test-Path $file) -or $summary.StartsWith('#')) { $summary = "Tucktray $($env:TAG.TrimStart('v')) is available." }
+          [IO.File]::WriteAllText("$PWD/release-body.md", $text)
           $d = "NOTES_$([guid]::NewGuid().ToString('N'))"
-          "body<<$d`n$text`n$d" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           "summary<<$d`n$summary`n$d" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Reuses the draft if this tag already has one (a re-run of the workflow).
+      - name: Create the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          id=$(gh api "repos/$RELEASES_REPO/releases" --paginate \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" | head -n1)
+          if [ -z "$id" ]; then
+            id=$(jq -n --arg tag "$TAG" --rawfile body release-body.md \
+              '{tag_name: $tag, name: ("Tucktray " + $tag), body: $body, draft: true, prerelease: false, target_commitish: "main"}' \
+              | gh api "repos/$RELEASES_REPO/releases" --input - --jq .id)
+          fi
+          [ -n "$id" ] || { echo "could not create the draft release"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build installers (${{ matrix.os }})
+    needs: prepare
+    strategy:
+      matrix:
+        # Linux builds on the oldest supported Ubuntu, so the packages run on
+        # any distribution with at least its glibc.
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
 
       - uses: actions/setup-node@v7
         with:
@@ -79,7 +123,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build signed installers and create the draft release
+      - name: Build signed installers and upload them to the draft
         uses: tauri-apps/tauri-action@action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
@@ -88,41 +132,57 @@ jobs:
         with:
           owner: danrt
           repo: tucktray-releases
-          releaseCommitish: main
-          uploadUpdaterJson: true
-          updaterJsonPreferNsis: true
-          tagName: ${{ github.ref_name }}
-          releaseName: Tucktray ${{ github.ref_name }}
-          releaseBody: ${{ steps.body.outputs.body }}
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          uploadUpdaterJson: false # written once by the latest-json job
 
-      # tauri-action links latest.json to API asset URLs and copies the whole
-      # release body into it. Point it at the plain download links instead,
-      # use the one-line summary, and check every signature matches its file.
-      - name: Tidy latest.json
+  # The updater looks for "<os>-<arch>-<bundle type>" first, then "<os>-<arch>".
+  # Every URL is a plain download link, and every signature must match the
+  # .sig file uploaded next to its package.
+  latest-json:
+    name: Write latest.json
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write and upload latest.json
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          SUMMARY: ${{ steps.body.outputs.summary }}
+          SUMMARY: ${{ needs.prepare.outputs.summary }}
           TAG: ${{ github.ref_name }}
         run: |
-          $repo = "danrt/tucktray-releases"; $tag = $env:TAG
-          gh release download $tag -R $repo -p "latest.json" -p "*.sig" -D latest --clobber
-          if ($LASTEXITCODE) { throw "could not download latest.json" }
-          $j = Get-Content latest/latest.json -Raw | ConvertFrom-Json
+          $repo = $env:RELEASES_REPO; $tag = $env:TAG
+          gh release download $tag -R $repo -p "*.sig" -D sigs --clobber
+          if ($LASTEXITCODE) { throw "could not download the signatures" }
           $names = (gh release view $tag -R $repo --json assets | ConvertFrom-Json).assets.name
-          $exe = @($names | Where-Object { $_ -like "*-setup.exe" })
-          $msi = @($names | Where-Object { $_ -like "*.msi" })
-          if ($exe.Count -ne 1 -or $msi.Count -ne 1) { throw "expected one setup.exe and one .msi, found: $($names -join ', ')" }
-          $base = "https://github.com/$repo/releases/download/$tag"
-          foreach ($p in $j.platforms.PSObject.Properties) {
-            $file = if ($p.Name -like "*msi*") { $msi[0] } else { $exe[0] }
-            $sig = (Get-Content "latest/$file.sig" -Raw).Trim()
-            if ($p.Value.signature.Trim() -ne $sig) { throw "signature for $($p.Name) does not match $file.sig" }
-            $p.Value.url = "$base/$file"
+          function One($pattern) {
+            $found = @($names | Where-Object { $_ -like $pattern -and $_ -notlike "*.sig" })
+            if ($found.Count -ne 1) { throw "expected one $pattern, found: $($names -join ', ')" }
+            $found[0]
           }
-          $j.notes = "$env:SUMMARY`n`nFull notes: https://github.com/$repo/releases/tag/$tag"
+          $base = "https://github.com/$repo/releases/download/$tag"
+          function Entry($file) {
+            $sigFile = "sigs/$file.sig"
+            if (-not (Test-Path $sigFile)) { throw "no signature uploaded for $file" }
+            [ordered]@{ signature = (Get-Content $sigFile -Raw).Trim(); url = "$base/$file" }
+          }
+          $nsis = One "*-setup.exe"; $msi = One "*.msi"
+          $appimage = One "*.AppImage"; $deb = One "*.deb"; $rpm = One "*.rpm"
+          $platforms = [ordered]@{
+            "windows-x86_64"          = Entry $nsis
+            "windows-x86_64-nsis"     = Entry $nsis
+            "windows-x86_64-msi"      = Entry $msi
+            "linux-x86_64"            = Entry $appimage
+            "linux-x86_64-appimage"   = Entry $appimage
+            "linux-x86_64-deb"        = Entry $deb
+            "linux-x86_64-rpm"        = Entry $rpm
+          }
+          $j = [ordered]@{
+            version   = $tag.TrimStart('v')
+            notes     = "$env:SUMMARY`n`nFull notes: https://github.com/$repo/releases/tag/$tag"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = $platforms
+          }
+          New-Item -ItemType Directory -Force latest | Out-Null
           [IO.File]::WriteAllText("$PWD/latest/latest.json", ($j | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
           gh release upload $tag latest/latest.json -R $repo --clobber
           if ($LASTEXITCODE) { throw "could not upload latest.json" }

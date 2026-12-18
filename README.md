@@ -58,7 +58,8 @@ npm install
 npm run tauri dev       # run with hot reload
 cd src-tauri && cargo test   # unit tests (core + DPAPI)
 npm run check           # Svelte/TypeScript checks
-npm run tauri build     # MSI and NSIS installers in src-tauri/target/release/bundle
+npm run tauri build     # installers in src-tauri/target/release/bundle:
+                        # MSI and NSIS on Windows; deb, rpm and AppImage on Linux
 ```
 
 ### Layout
@@ -81,7 +82,8 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
    paragraph is the one-line summary the app shows for the update. Without the file
    the notes come from the commits (`cliff.toml`).
 2. Push to `main`, wait for CI, then push the tag: `git tag -a vX.Y.Z -m "Tucktray X.Y.Z" && git push origin vX.Y.Z`.
-3. The Release workflow builds signed installers and opens a **draft** in the public
+3. The Release workflow builds signed installers for Windows (MSI, NSIS) and Linux
+   (deb, rpm, AppImage) and opens a **draft** in the public
    [danrt/tucktray-releases](https://github.com/danrt/tucktray-releases) repo. Check it,
    then publish it: installed copies only see published releases.
 
