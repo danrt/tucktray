@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api, message, relativeTime, type Settings, type UpdateInfo } from "./api";
+  import { api, message, relativeTime, type Settings, type Status, type UpdateInfo } from "./api";
 
   let saved = $state<Settings | null>(null);
   let form = $state<Settings | null>(null);
@@ -14,6 +14,8 @@
   let keepPinned = $state(true);
   let confirmClear = $state(false);
   let update = $state<UpdateInfo | null>(null);
+  let status = $state<Status | null>(null);
+  let copied = $state(false);
 
   function fill(s: Settings) {
     saved = s;
@@ -33,11 +35,23 @@
     const unlisten = listen<UpdateInfo>("update-status", (e) => (update = e.payload));
     (async () => {
       fill(await api.getSettings());
-      count = (await api.status()).count;
+      status = await api.status();
+      count = status.count;
       update = await api.updateStatus();
     })();
     return () => unlisten.then((f) => f());
   });
+
+  async function copyToggleCommand() {
+    if (!status) return;
+    try {
+      await api.copyText(status.toggleCommand);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+  }
 
   async function checkNow() {
     try {
@@ -122,15 +136,28 @@
 
     <section>
       <h2>Opening the history</h2>
-      <div class="field">
-        <div>
-          <span class="label">Shortcut</span>
-          <p class="help">Press this anywhere to open the history.</p>
+      {#if status && !status.appShortcuts}
+        <div class="field stacked">
+          <div>
+            <span class="label">Shortcut</span>
+            <p class="help">This desktop doesn't let apps set their own shortcut. In your system's keyboard settings, add a custom shortcut that runs this command:</p>
+          </div>
+          <div class="command">
+            <code>{status.toggleCommand}</code>
+            <button onclick={copyToggleCommand} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
+          </div>
         </div>
-        <button class="shortcut" class:recording onclick={() => (recording = !recording)} aria-live="polite">
-          {recording ? "Press the new shortcut…" : form.shortcut.split("+").join(" + ")}
-        </button>
-      </div>
+      {:else}
+        <div class="field">
+          <div>
+            <span class="label">Shortcut</span>
+            <p class="help">Press this anywhere to open the history.</p>
+          </div>
+          <button class="shortcut" class:recording onclick={() => (recording = !recording)} aria-live="polite">
+            {recording ? "Press the new shortcut…" : form.shortcut.split("+").join(" + ")}
+          </button>
+        </div>
+      {/if}
       <fieldset class="field">
         <legend class="label">Open the history</legend>
         <div class="choices">
@@ -414,6 +441,23 @@
   .shortcut {
     min-width: 170px;
     font-weight: 600;
+  }
+  .field.stacked {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .command {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .command code {
+    flex: 1;
+    padding: 6px 8px;
+    overflow-x: auto;
+    white-space: nowrap;
+    user-select: all;
   }
   .shortcut.recording {
     border-color: var(--accent);

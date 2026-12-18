@@ -16,6 +16,13 @@ use crate::{
     error::{Error, Result},
 };
 
+/// Wayland has no API for an app to grab a key combination (the
+/// GlobalShortcuts portal is missing on COSMIC and older desktops), and the
+/// X11 shortcut library only sees keys typed into XWayland windows.
+pub fn app_shortcuts_work() -> bool {
+    false
+}
+
 /// Wayland does not tell clients which window is active.
 pub fn foreground_window() -> Option<WindowHandle> {
     None

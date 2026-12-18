@@ -42,6 +42,9 @@ export interface Status {
   shortcut: string;
   pasteOnSelect: boolean;
   showPreview: boolean;
+  /** False where apps cannot register a shortcut (Wayland): the user binds `toggleCommand` instead. */
+  appShortcuts: boolean;
+  toggleCommand: string;
 }
 
 export const api = {
@@ -58,6 +61,7 @@ export const api = {
   setPaused: (paused: boolean) => invoke<void>("set_paused", { paused }),
   hidePopup: () => invoke<void>("hide_popup"),
   openSettings: () => invoke<void>("open_settings"),
+  copyText: (text: string) => invoke<void>("copy_text", { text }),
   setShowPreview: (show: boolean) => invoke<void>("set_show_preview", { show }),
   updateStatus: () => invoke<UpdateInfo>("update_status"),
   checkForUpdate: () => invoke<UpdateInfo>("check_for_update"),

@@ -332,6 +332,10 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn app_shortcuts_work() -> bool {
+    true
+}
+
 pub fn foreground_window() -> Option<WindowHandle> {
     let hwnd = unsafe { GetForegroundWindow() };
     (!hwnd.0.is_null()).then_some(WindowHandle(hwnd.0 as isize))

@@ -38,6 +38,27 @@ pub const POPUP: &str = "popup";
 pub const SETTINGS: &str = "settings";
 /// Emitted to all windows whenever the history changes.
 pub const EV_HISTORY_CHANGED: &str = "history-changed";
+/// Command-line flag: show or hide the popup. A second launch passes it to
+/// the running instance, so desktops where apps cannot register a shortcut
+/// bind `tucktray --toggle` instead.
+pub const TOGGLE_ARG: &str = "--toggle";
+
+/// The command that toggles the popup, for the user to bind to a key.
+pub fn toggle_command() -> String {
+    // Inside an AppImage the binary path is a temporary mount; the image is
+    // what must be run.
+    let exe = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "tucktray".into());
+    if exe.contains(char::is_whitespace) {
+        format!("\"{exe}\" {TOGGLE_ARG}")
+    } else {
+        format!("{exe} {TOGGLE_ARG}")
+    }
+}
+
 /// Emitted to the popup each time it is shown, so it can reset its state.
 pub const EV_POPUP_SHOWN: &str = "popup-shown";
 
@@ -438,7 +459,11 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
     updates::start_background_checks(&handle);
     apply_popup_size(&handle, show_preview);
 
-    let shortcut_ok = apply_shortcut(&handle, &shortcut, None);
+    let shortcut_ok = if platform::app_shortcuts_work() {
+        apply_shortcut(&handle, &shortcut, None)
+    } else {
+        Ok(())
+    };
     if let Err(e) = &shortcut_ok {
         eprintln!("tucktray: {e}");
     }
@@ -468,6 +493,9 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
     let background = std::env::args().any(|a| a == "--background");
     if (first_run || shortcut_ok.is_err()) && !background {
         open_settings_window(&handle);
+    } else if std::env::args().any(|a| a == TOGGLE_ARG) {
+        // `tucktray --toggle` bound to a key while Tucktray wasn't running.
+        toggle_popup(&handle, true);
     }
     Ok(())
 }
@@ -476,8 +504,12 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 pub fn run() {
     tauri::Builder::default()
         // Must be first: a second launch just opens the existing instance.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            open_settings_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == TOGGLE_ARG) {
+                toggle_popup(app, true);
+            } else {
+                open_settings_window(app);
+            }
         }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -512,6 +544,7 @@ pub fn run() {
             commands::check_for_update,
             commands::install_update,
             commands::open_settings,
+            commands::copy_text,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tucktray")

@@ -96,9 +96,11 @@ pub fn save_settings(
     let new = settings.validated()?;
     let old = state.settings.lock().unwrap().clone();
 
-    let registered = app.global_shortcut().is_registered(new.shortcut.as_str());
-    if new.shortcut != old.shortcut || !registered {
-        apply_shortcut(&app, &new.shortcut, Some(&old.shortcut))?;
+    if platform::app_shortcuts_work() {
+        let registered = app.global_shortcut().is_registered(new.shortcut.as_str());
+        if new.shortcut != old.shortcut || !registered {
+            apply_shortcut(&app, &new.shortcut, Some(&old.shortcut))?;
+        }
     }
     if new.start_at_login != old.start_at_login {
         apply_autostart(&app, new.start_at_login)?;
@@ -129,6 +131,10 @@ pub struct Status {
     shortcut: String,
     paste_on_select: bool,
     show_preview: bool,
+    /// False where apps cannot register a shortcut; the user then binds
+    /// `toggle_command` in the desktop's keyboard settings.
+    app_shortcuts: bool,
+    toggle_command: String,
 }
 
 #[tauri::command]
@@ -140,7 +146,15 @@ pub fn get_status(state: State<AppState>) -> Status {
         shortcut: s.shortcut.clone(),
         paste_on_select: s.paste_on_select,
         show_preview: s.show_preview,
+        app_shortcuts: platform::app_shortcuts_work(),
+        toggle_command: crate::toggle_command(),
     }
+}
+
+/// Puts text on the clipboard without recording it (e.g. the toggle command).
+#[tauri::command]
+pub fn copy_text(text: String) -> Result<()> {
+    platform::set_clipboard_text(&text)
 }
 
 /// Shows or hides the full-text pane (the popup's toggle), and remembers it.

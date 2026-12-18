@@ -8,6 +8,8 @@
 //!   active, then later focus it again and send the paste keystroke
 //! - `is_own_window(window)`: whether a window belongs to this process
 //! - `protector()`: the OS secret store used to wrap the encryption keys
+//! - `app_shortcuts_work()`: whether an app can register a global shortcut;
+//!   if not, the user binds `tucktray --toggle` in the desktop's settings
 //!
 //! Backends: `windows.rs` and `linux.rs` (Wayland; X11 is not supported yet).
 
