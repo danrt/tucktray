@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::{
-    AppState, EV_HISTORY_CHANGED, POPUP, apply_autostart, apply_shortcut,
+    AppState, EV_HISTORY_CHANGED, POPUP, apply_autostart, apply_popup_size, apply_shortcut,
     error::Result,
     history::ItemView,
     now_ms, open_settings_window, platform,
@@ -108,6 +108,9 @@ pub fn save_settings(
     *state.filter.lock().unwrap() = filter;
     platform::set_read_private(new.record_private);
     *state.settings.lock().unwrap() = new.clone();
+    if new.show_preview != old.show_preview {
+        apply_popup_size(&app, new.show_preview);
+    }
 
     state
         .history
@@ -125,6 +128,7 @@ pub struct Status {
     count: usize,
     shortcut: String,
     paste_on_select: bool,
+    show_preview: bool,
 }
 
 #[tauri::command]
@@ -135,7 +139,23 @@ pub fn get_status(state: State<AppState>) -> Status {
         count: state.history.lock().unwrap().len(),
         shortcut: s.shortcut.clone(),
         paste_on_select: s.paste_on_select,
+        show_preview: s.show_preview,
     }
+}
+
+/// Shows or hides the full-text pane (the popup's toggle), and remembers it.
+#[tauri::command]
+pub fn set_show_preview(app: AppHandle, state: State<AppState>, show: bool) -> Result<()> {
+    let mut settings = state.settings.lock().unwrap();
+    if settings.show_preview != show {
+        let mut next = settings.clone();
+        next.show_preview = show;
+        next.save(&state.settings_path)?;
+        *settings = next;
+    }
+    drop(settings);
+    apply_popup_size(&app, show);
+    Ok(())
 }
 
 #[tauri::command]

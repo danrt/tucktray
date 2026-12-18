@@ -20,6 +20,7 @@ Private, fast clipboard history for Windows (Linux planned).
 | Ctrl+P | pin / unpin |
 | Ctrl+E or F2 | edit (Ctrl+Enter saves, Esc cancels) |
 | Del | delete (when the cursor is at the end of the search box) |
+| Ctrl+I | show or hide the full text (narrower popup when hidden) |
 | Ctrl+, | settings |
 | Esc | clear the search, then close |
 

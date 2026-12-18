@@ -16,8 +16,8 @@ use std::{
 };
 
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder,
-    WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -136,6 +136,46 @@ pub fn toggle_popup(app: &AppHandle, remember_foreground: bool) {
     let _ = win.show();
     let _ = win.set_focus();
     let _ = win.emit(EV_POPUP_SHOWN, ());
+}
+
+/// Popup size in logical pixels; the narrow width drops the full-text pane
+/// and keeps the list as wide as in the wide layout.
+const POPUP_WIDE: f64 = 760.0;
+const POPUP_NARROW: f64 = 420.0;
+const POPUP_HEIGHT: f64 = 460.0;
+
+/// Sizes the popup for the chosen layout, keeping it on screen if it is open.
+pub fn apply_popup_size(app: &AppHandle, show_preview: bool) {
+    let Some(win) = app.get_webview_window(POPUP) else {
+        return;
+    };
+    let width = if show_preview {
+        POPUP_WIDE
+    } else {
+        POPUP_NARROW
+    };
+    let _ = win.set_size(LogicalSize::new(width, POPUP_HEIGHT));
+    if win.is_visible().unwrap_or(false) {
+        keep_on_screen(app, &win);
+    }
+}
+
+/// Moves the window back inside the work area of the monitor it is on.
+fn keep_on_screen(app: &AppHandle, win: &tauri::WebviewWindow) {
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
+        return;
+    };
+    let Ok(Some(monitor)) = app.monitor_from_point(pos.x as f64 + 8.0, pos.y as f64 + 8.0) else {
+        return;
+    };
+    let area = monitor.work_area();
+    let (ax, ay) = (area.position.x, area.position.y);
+    let (aw, ah) = (area.size.width as i32, area.size.height as i32);
+    let x = pos.x.min(ax + aw - size.width as i32).max(ax);
+    let y = pos.y.min(ay + ah - size.height as i32).max(ay);
+    if (x, y) != (pos.x, pos.y) {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
 }
 
 /// Moves the (hidden) popup to where it should open, per the settings.
@@ -366,6 +406,7 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
     }
     let shortcut = settings.shortcut.clone();
     let start_at_login = settings.start_at_login;
+    let show_preview = settings.show_preview;
     app.manage(AppState {
         history: Mutex::new(history),
         settings: Mutex::new(settings),
@@ -379,6 +420,7 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
     });
 
     build_tray(&handle)?;
+    apply_popup_size(&handle, show_preview);
 
     let shortcut_ok = apply_shortcut(&handle, &shortcut, None);
     if let Err(e) = &shortcut_ok {
@@ -448,6 +490,7 @@ pub fn run() {
             commands::get_status,
             commands::set_paused,
             commands::hide_popup,
+            commands::set_show_preview,
             commands::open_settings,
         ])
         .build(tauri::generate_context!())

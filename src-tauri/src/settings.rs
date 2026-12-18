@@ -29,6 +29,9 @@ pub struct Settings {
     pub start_at_login: bool,
     /// Where the popup opens.
     pub popup_position: PopupPosition,
+    /// Show the full text of the selected item next to the list. Off makes
+    /// the popup about half as wide.
+    pub show_preview: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +64,7 @@ impl Default for Settings {
             ignore_patterns: Vec::new(),
             record_private: false,
             start_at_login: false,
+            show_preview: true,
             popup_position: PopupPosition::Cursor,
         }
     }
@@ -226,6 +230,7 @@ mod tests {
         assert_eq!(s.max_items, 50);
         assert_eq!(s.shortcut, "Ctrl+Shift+Space");
         assert_eq!(s.popup_position, PopupPosition::Cursor);
+        assert!(s.show_preview);
         let s: Settings = serde_json::from_str(r#"{"popupPosition": "last"}"#).unwrap();
         assert_eq!(s.popup_position, PopupPosition::Last);
     }

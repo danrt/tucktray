@@ -117,6 +117,13 @@
       </fieldset>
       <label class="field">
         <div>
+          <span class="label">Show the full text next to the list</span>
+          <p class="help">When off, the popup is about half as wide. <kbd>Ctrl</kbd> <kbd>I</kbd> in the popup switches it too.</p>
+        </div>
+        <input type="checkbox" class="switch" bind:checked={form.showPreview} />
+      </label>
+      <label class="field">
+        <div>
           <span class="label">Paste after choosing an item</span>
           <p class="help">When off, choosing an item only copies it. <kbd>Shift</kbd> <kbd>Enter</kbd> always copies only.</p>
         </div>

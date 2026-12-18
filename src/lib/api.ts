@@ -22,6 +22,7 @@ export interface Settings {
   recordPrivate: boolean;
   startAtLogin: boolean;
   popupPosition: "cursor" | "last";
+  showPreview: boolean;
 }
 
 export interface Status {
@@ -29,6 +30,7 @@ export interface Status {
   count: number;
   shortcut: string;
   pasteOnSelect: boolean;
+  showPreview: boolean;
 }
 
 export const api = {
@@ -45,6 +47,7 @@ export const api = {
   setPaused: (paused: boolean) => invoke<void>("set_paused", { paused }),
   hidePopup: () => invoke<void>("hide_popup"),
   openSettings: () => invoke<void>("open_settings"),
+  setShowPreview: (show: boolean) => invoke<void>("set_show_preview", { show }),
 };
 
 /** Turns any thrown value from `invoke` into a readable message. */

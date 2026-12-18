@@ -23,6 +23,16 @@
   const current = $derived(items[selected] ?? null);
   const pinnedCount = $derived(items.filter((i) => i.pinned).length);
   const pasteVerb = $derived(status?.pasteOnSelect === false ? "Copy" : "Paste");
+  const showPreview = $derived(status?.showPreview ?? true);
+
+  /** Shows or hides the full-text pane; the window resizes to match. */
+  function togglePreview() {
+    if (!status) return;
+    const show = !showPreview;
+    status = { ...status, showPreview: show };
+    run(() => api.setShowPreview(show));
+    searchEl.focus();
+  }
 
   let loadSeq = 0;
   /** Reloads the list. The selection follows the same item when it is still listed. */
@@ -160,6 +170,10 @@
         e.preventDefault();
         startEdit();
         break;
+      case ctrl && e.key.toLowerCase() === "i":
+        e.preventDefault();
+        togglePreview();
+        break;
       case ctrl && e.key === ",":
         e.preventDefault();
         api.openSettings();
@@ -236,6 +250,20 @@
     {:else if status}
       <span class="count">{status.count.toLocaleString()} {status.count === 1 ? "item" : "items"}</span>
     {/if}
+    <button
+      class="icon"
+      class:on={showPreview}
+      title={showPreview ? "Hide the full text (Ctrl+I)" : "Show the full text (Ctrl+I)"}
+      aria-label="Show the full text"
+      aria-pressed={showPreview}
+      onclick={togglePreview}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <rect x="1.5" y="3" width="13" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2" />
+        <path d="M9.5 3v10" stroke="currentColor" stroke-width="1.2" />
+        {#if showPreview}<rect x="9.5" y="3" width="5" height="10" rx="0" fill="currentColor" opacity="0.35" />{/if}
+      </svg>
+    </button>
     <button class="icon" title="Settings (Ctrl+,)" aria-label="Settings" onclick={() => api.openSettings()}>
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <path
@@ -249,7 +277,8 @@
     </button>
   </header>
 
-  <main>
+  <main class:compact={!showPreview}>
+    {#if showPreview || (items.length && !editing)}
     <ul id="history-list" class="list" role="listbox" aria-label="Clipboard history">
       {#each items as item, i (item.id)}
         {#if i === 0 && item.pinned}
@@ -284,7 +313,9 @@
         </li>
       {/each}
     </ul>
+    {/if}
 
+    {#if showPreview || editing || !items.length}
     <section class="preview" aria-label="Selected item">
       {#if !items.length}
         <div class="empty">
@@ -319,19 +350,26 @@
             <p class="clipped">Showing the first {PREVIEW_LIMIT.toLocaleString()} of {fullText.length.toLocaleString()} characters.</p>
           {/if}
         </div>
-        <div class="facts">
-          <span>{current.chars.toLocaleString()} {current.chars === 1 ? "character" : "characters"}</span>
-          {#if current.lines > 1}<span>{current.lines.toLocaleString()} lines</span>{/if}
-          {#if current.source}<span>from {appName(current.source)}</span>{/if}
-          <span class="actions">
-            <button onclick={() => togglePin(current)}>{current.pinned ? "Unpin" : "Pin"}</button>
-            <button onclick={startEdit}>Edit</button>
-            <button class="danger" onclick={() => remove(current)}>Delete</button>
-          </span>
-        </div>
+        {@render facts(current)}
       {/if}
     </section>
+    {:else if current}
+      {@render facts(current)}
+    {/if}
   </main>
+
+  {#snippet facts(item: Item)}
+    <div class="facts">
+      <span>{item.chars.toLocaleString()} {item.chars === 1 ? "character" : "characters"}</span>
+      {#if item.lines > 1}<span>{item.lines.toLocaleString()} lines</span>{/if}
+      {#if item.source}<span>from {appName(item.source)}</span>{/if}
+      <span class="actions">
+        <button onclick={() => togglePin(item)}>{item.pinned ? "Unpin" : "Pin"}</button>
+        <button onclick={startEdit}>Edit</button>
+        <button class="danger" onclick={() => remove(item)}>Delete</button>
+      </span>
+    </div>
+  {/snippet}
 
   <!-- The footer is a drag handle for the undecorated window. -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -340,10 +378,13 @@
       <span class="error" role="alert">{error}</span>
     {:else}
       <span><kbd>Enter</kbd> {pasteVerb.toLowerCase()}</span>
-      {#if status?.pasteOnSelect !== false}<span><kbd>Shift</kbd> <kbd>Enter</kbd> copy only</span>{/if}
+      {#if showPreview && status?.pasteOnSelect !== false}<span><kbd>Shift</kbd> <kbd>Enter</kbd> copy only</span>{/if}
       <span><kbd>Ctrl</kbd> <kbd>P</kbd> pin</span>
-      <span><kbd>Ctrl</kbd> <kbd>E</kbd> edit</span>
-      <span><kbd>Del</kbd> delete</span>
+      {#if showPreview}
+        <span><kbd>Ctrl</kbd> <kbd>E</kbd> edit</span>
+        <span><kbd>Del</kbd> delete</span>
+      {/if}
+      <span><kbd>Ctrl</kbd> <kbd>I</kbd> {showPreview ? "hide" : "show"} text</span>
       <span><kbd>Esc</kbd> close</span>
     {/if}
   </footer>
@@ -415,6 +456,9 @@
     background: var(--bg);
     color: var(--ink);
   }
+  .icon.on {
+    color: var(--accent);
+  }
   .icon svg {
     width: 16px;
     height: 16px;
@@ -424,6 +468,17 @@
     display: grid;
     grid-template-columns: 54% 46%;
     min-height: 0;
+  }
+
+  main.compact {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+  }
+  main.compact .list {
+    border-right: 0;
+  }
+  main.compact .facts {
+    background: var(--surface);
   }
 
   .list {
