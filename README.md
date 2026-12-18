@@ -1,12 +1,17 @@
 # Tucktray
 
-Private, fast clipboard history for Windows (Linux planned).
+Private, fast clipboard history for Windows and Linux (Wayland).
 
 - Every text copy is kept, across restarts, encrypted on disk.
-- Press **Ctrl+Shift+Space** (configurable) to open the history next to your mouse pointer
-  (or, if you choose, where you last left it; drag it by its header or footer).
+- Press a shortcut to open the history: **Ctrl+Shift+Space** on Windows (configurable),
+  or one you bind on Linux (see [Linux](#linux)). On Windows it opens next to your
+  mouse pointer or, if you choose, where you last left it; drag it by its header or footer.
 - Type to search, **Enter** to paste the item into the app you were using.
 - Pin, edit and delete items from the keyboard.
+
+Installers are on the [releases page](https://github.com/danrt/tucktray-releases/releases):
+an MSI or setup.exe for Windows, and a deb, rpm or AppImage for Linux (Linux packages
+start with the first release after 0.2.1).
 
 ## Keys in the popup
 
@@ -24,25 +29,58 @@ Private, fast clipboard history for Windows (Linux planned).
 | Ctrl+, | settings |
 | Esc | clear the search, then close |
 
+## Linux
+
+Tucktray runs on Wayland desktops that let a clipboard manager watch the clipboard
+(the `ext-data-control` or `wlr-data-control` protocol). It is tested on COSMIC
+(Pop!_OS 24.04). KDE Plasma, Sway and Hyprland offer the protocol too, but are untested.
+GNOME does not offer it, so Tucktray cannot run there. X11 sessions are not supported yet.
+
+It also needs:
+
+- **A Secret Service keyring**, such as GNOME Keyring or KWallet, to protect the
+  encryption key. Without one, Tucktray shows an error and does not start.
+- **The RemoteDesktop portal** (part of xdg-desktop-portal) for pasting. The first
+  paste asks you to allow Tucktray to send key presses; the permission is remembered.
+  If you decline, items are still copied, and Tucktray asks again after a restart.
+
+**Setting the shortcut.** Wayland does not let apps register a global shortcut. In your
+desktop's keyboard settings, add a custom shortcut that runs `tucktray --toggle`.
+Settings shows the exact command to use, with a Copy button.
+
+**Known limits on Linux:**
+
+- The desktop decides where the popup opens, so it can't open next to the pointer.
+- Wayland does not say which app made a copy, so you can't exclude apps by name. Use
+  ignore patterns or pause recording instead.
+- Pasting sends Ctrl+V, so it doesn't work in terminals, which paste with Ctrl+Shift+V.
+- A popup opened from the tray menu only copies the item you choose.
+
 ## Privacy and security
 
-- History is stored in `%LOCALAPPDATA%\dev.tucktray.app\history.db` (local, never in a
-  roaming profile). Each item's text and source app are encrypted with
+- History is stored in `%LOCALAPPDATA%\dev.tucktray.app\history.db` on Windows (local,
+  never in a roaming profile) and in `~/.local/share/dev.tucktray.app/history.db` on
+  Linux (a folder only you can open). Each item's text and source app are encrypted with
   XChaCha20-Poly1305; duplicates are found by a keyed BLAKE3 fingerprint, so no
   plaintext or plain hash is written to disk. Deleting or editing an item also
   clears it out of SQLite's write-ahead log.
 - The encryption key (`key.bin`) is protected with Windows DPAPI and only opens for
-  your Windows account.
-- Copies that apps mark as private (`ExcludeClipboardContentFromMonitorProcessing`,
-  `CanIncludeInClipboardHistory = 0`, `Clipboard Viewer Ignore`) are skipped by
-  default. Desktop password managers set these. Turn on "Record copies that apps mark
-  as private" in settings to keep them too.
+  your Windows account. On Linux it is sealed with a random key kept in your desktop
+  keyring (an entry labelled "Tucktray history key"). Deleting that entry makes the
+  history unreadable.
+- Copies that apps mark as private are skipped by default. On Windows the markers are
+  `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`
+  and `Clipboard Viewer Ignore`, which desktop password managers set. On Linux it is
+  `x-kde-passwordManagerHint`, which KeePassXC sets; not every password manager does.
+  Turn on "Record copies that apps mark as private" in settings to keep them too.
 - Copies without such a marker are recorded like any other copy, including those
   from browser-extension password managers and command-line tools such as
   `op read | clip`. To leave them out, add an ignore pattern or pause recording.
-- You can also exclude apps by program name and text by regular expression.
+- You can also exclude text by regular expression, and on Windows, apps by program name.
 - Items Tucktray puts back on the clipboard are marked to stay out of Windows' own
-  clipboard history (Win+V) and cloud clipboard.
+  clipboard history (Win+V) and cloud clipboard. On Linux they carry the
+  `x-kde-passwordManagerHint` marker, which clipboard managers such as KDE's Klipper
+  honour.
 - "Pause recording" in the tray menu stops recording until you resume.
 - Your history never leaves the computer. The only network access is the update check
   against the public `danrt/tucktray-releases` repository (can be turned off in
@@ -51,16 +89,28 @@ Private, fast clipboard history for Windows (Linux planned).
 
 ## Development
 
-Requires Rust (stable, MSVC toolchain), Node.js and WebView2 (included in Windows 11).
+Requires Rust (stable; the MSVC toolchain on Windows) and Node.js. Windows also
+needs WebView2 (included in Windows 11). On Debian or Ubuntu, Linux needs:
+
+```sh
+sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+  librsvg2-dev libxdo-dev libssl-dev
+```
 
 ```sh
 npm install
 npm run tauri dev       # run with hot reload
-cd src-tauri && cargo test   # unit tests (core + DPAPI)
+cd src-tauri && cargo test   # unit tests
 npm run check           # Svelte/TypeScript checks
 npm run tauri build     # installers in src-tauri/target/release/bundle:
                         # MSI and NSIS on Windows; deb, rpm and AppImage on Linux
+npm run tauri build -- --no-sign   # the same, without the update-signing key
 ```
+
+Some Linux tests use the real desktop, so they only run when asked:
+`cargo test -- --ignored live_clipboard_roundtrip` (replaces the clipboard content),
+`live_keyring_roundtrip` (creates and deletes a test keyring entry) and
+`live_notification`. Set `TUCKTRAY_DATA_DIR` to run the app against a separate history.
 
 ### Layout
 
@@ -68,7 +118,9 @@ npm run tauri build     # installers in src-tauri/target/release/bundle:
 - `src-tauri/src/store.rs`: SQLite storage (ciphertext only)
 - `src-tauri/src/history.rs`: in-memory history, search, retention
 - `src-tauri/src/settings.rs`: settings and capture filters
-- `src-tauri/src/platform/`: OS layer (`windows.rs`); a Linux backend goes next to it
+- `src-tauri/src/platform/`: OS layer: `windows.rs`, and `linux.rs` with `linux/`
+  (`wayland.rs` clipboard, `keyring.rs` key protection, `paste.rs` portal paste,
+  `dialogs.rs` error dialog and notifications)
 - `src-tauri/src/lib.rs`, `commands.rs`: tray, shortcut, windows, UI commands
 - `src-tauri/src/updates.rs`: update checks and install
 - `src/lib/Popup.svelte`, `src/lib/Settings.svelte`: the two windows
