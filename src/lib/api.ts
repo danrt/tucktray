@@ -23,6 +23,17 @@ export interface Settings {
   startAtLogin: boolean;
   popupPosition: "cursor" | "last";
   showPreview: boolean;
+  autoUpdate: boolean;
+}
+
+export interface UpdateInfo {
+  current: string;
+  available: string | null;
+  notes: string | null;
+  checking: boolean;
+  installing: boolean;
+  error: string | null;
+  lastChecked: number | null;
 }
 
 export interface Status {
@@ -48,6 +59,9 @@ export const api = {
   hidePopup: () => invoke<void>("hide_popup"),
   openSettings: () => invoke<void>("open_settings"),
   setShowPreview: (show: boolean) => invoke<void>("set_show_preview", { show }),
+  updateStatus: () => invoke<UpdateInfo>("update_status"),
+  checkForUpdate: () => invoke<UpdateInfo>("check_for_update"),
+  installUpdate: () => invoke<void>("install_update"),
 };
 
 /** Turns any thrown value from `invoke` into a readable message. */

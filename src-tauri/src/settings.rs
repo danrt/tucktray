@@ -32,6 +32,8 @@ pub struct Settings {
     /// Show the full text of the selected item next to the list. Off makes
     /// the popup about half as wide.
     pub show_preview: bool,
+    /// Look for new versions in the background (installing always asks).
+    pub auto_update: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +67,7 @@ impl Default for Settings {
             record_private: false,
             start_at_login: false,
             show_preview: true,
+            auto_update: true,
             popup_position: PopupPosition::Cursor,
         }
     }

@@ -44,8 +44,10 @@ Private, fast clipboard history for Windows (Linux planned).
 - Items Tucktray puts back on the clipboard are marked to stay out of Windows' own
   clipboard history (Win+V) and cloud clipboard.
 - "Pause recording" in the tray menu stops recording until you resume.
-- The app has no network code. The web UI runs under a strict CSP and can only call
-  Tucktray's own commands.
+- Your history never leaves the computer. The only network access is the update check
+  against the public `danrt/tucktray-releases` repository (can be turned off in
+  settings); updates are signature-checked before they run. The web UI runs under a
+  strict CSP, has no network access, and can only call Tucktray's own commands.
 
 ## Development
 

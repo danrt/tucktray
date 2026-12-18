@@ -1,19 +1,34 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the installers and open a draft release.
-# The tag must match the version in src-tauri/tauri.conf.json.
+# Push a tag like v0.2.0 to build signed installers and open a draft release
+# in the public danrt/tucktray-releases repository. Publishing that draft is
+# what makes installed copies offer the update (they read latest.json from the
+# latest published release). The tag must match src-tauri/tauri.conf.json.
+#
+# Secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# sign the update packages; RELEASES_TOKEN is a fine-grained token with
+# "Contents: read and write" on danrt/tucktray-releases only.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read # the release goes to the other repo, using RELEASES_TOKEN
 
 jobs:
   release:
     name: Build installers and draft the release
     runs-on: windows-latest
     steps:
+      - name: Check the release secrets are set
+        shell: pwsh
+        env:
+          HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if ($env:HAS_TOKEN -ne 'true') { throw "Secret RELEASES_TOKEN is missing (see the comment at the top of release.yml)" }
+          if ($env:HAS_KEY -ne 'true') { throw "Secret TAURI_SIGNING_PRIVATE_KEY is missing" }
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the changelog needs the full history and tags
@@ -47,11 +62,18 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build installers and create the draft release
+      - name: Build signed installers and create the draft release
         uses: tauri-apps/tauri-action@action-v1.0.1
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          owner: danrt
+          repo: tucktray-releases
+          releaseCommitish: main
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
           tagName: ${{ github.ref_name }}
           releaseName: Tucktray ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.content }}

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api, message, type Settings } from "./api";
+  import { api, message, relativeTime, type Settings, type UpdateInfo } from "./api";
 
   let saved = $state<Settings | null>(null);
   let form = $state<Settings | null>(null);
@@ -12,6 +13,7 @@
   let count = $state(0);
   let keepPinned = $state(true);
   let confirmClear = $state(false);
+  let update = $state<UpdateInfo | null>(null);
 
   function fill(s: Settings) {
     saved = s;
@@ -27,10 +29,31 @@
   );
   const dirty = $derived(JSON.stringify(current) !== JSON.stringify(saved));
 
-  onMount(async () => {
-    fill(await api.getSettings());
-    count = (await api.status()).count;
+  onMount(() => {
+    const unlisten = listen<UpdateInfo>("update-status", (e) => (update = e.payload));
+    (async () => {
+      fill(await api.getSettings());
+      count = (await api.status()).count;
+      update = await api.updateStatus();
+    })();
+    return () => unlisten.then((f) => f());
   });
+
+  async function checkNow() {
+    try {
+      update = await api.checkForUpdate();
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+  }
+
+  async function installNow() {
+    try {
+      await api.installUpdate(); // Tucktray closes while the installer runs
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+  }
 
   async function save() {
     if (!current) return;
@@ -95,7 +118,7 @@
 {#if form}
   <div class="page">
     <h1>Tucktray settings</h1>
-    <p class="lede">Your history stays on this computer, encrypted with a key tied to your Windows account. Nothing is ever sent over the network.</p>
+    <p class="lede">Your history stays on this computer, encrypted with a key tied to your Windows account. It is never sent anywhere; the only thing Tucktray fetches from the internet is the update check, which you can turn off below.</p>
 
     <section>
       <h2>Opening the history</h2>
@@ -179,6 +202,41 @@
         <span class="help">One regular expression per line, for example <code>^sk-[A-Za-z0-9]{"{"}20,{"}"}$</code> for API keys.</span>
         <textarea rows="4" spellcheck="false" bind:value={patterns}></textarea>
       </label>
+    </section>
+
+    <section>
+      <h2>Updates</h2>
+      <label class="field">
+        <div>
+          <span class="label">Check for updates automatically</span>
+          <p class="help">Looks for a new version on GitHub every few hours. Installing always asks first, and every update is signature-checked.</p>
+        </div>
+        <input type="checkbox" class="switch" bind:checked={form.autoUpdate} />
+      </label>
+      {#if update}
+        <div class="field">
+          <div>
+            {#if update.installing}
+              <p class="help">Downloading Tucktray {update.available}… It will close and restart when the installer runs.</p>
+            {:else if update.available}
+              <span class="label">Tucktray {update.available} is available</span>
+              <p class="help">You have {update.current}.{#if update.notes} {update.notes.split("\n")[0]}{/if}</p>
+            {:else if update.checking}
+              <p class="help">Checking for updates…</p>
+            {:else}
+              <p class="help">
+                You have Tucktray {update.current}{#if update.lastChecked}, checked {relativeTime(update.lastChecked, Date.now())}{/if}.
+                {#if update.error}<br /><span class="error-text">{update.error}</span>{/if}
+              </p>
+            {/if}
+          </div>
+          {#if update.available && !update.installing}
+            <button class="primary" onclick={installNow}>Install and restart</button>
+          {:else if !update.installing}
+            <button onclick={checkNow} disabled={update.checking}>Check now</button>
+          {/if}
+        </div>
+      {/if}
     </section>
 
     <section>
@@ -386,6 +444,9 @@
     color: var(--accent);
   }
   .bar .error {
+    color: var(--danger);
+  }
+  .error-text {
     color: var(--danger);
   }
   .primary {

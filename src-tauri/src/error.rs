@@ -14,6 +14,8 @@ pub enum Error {
     Invalid(String),
     #[error("item {0} not found")]
     NotFound(i64),
+    #[error("{0}")]
+    Update(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

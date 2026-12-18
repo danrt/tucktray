@@ -179,3 +179,19 @@ pub async fn open_settings(app: AppHandle) {
     }
     open_settings_window(&app);
 }
+
+#[tauri::command]
+pub fn update_status(app: AppHandle) -> crate::updates::UpdateInfo {
+    crate::updates::info(&app)
+}
+
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> Result<crate::updates::UpdateInfo> {
+    crate::updates::check(&app).await
+}
+
+/// Starts the installer of the waiting update; Tucktray then closes.
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> Result<()> {
+    crate::updates::install(&app).await
+}

@@ -5,6 +5,7 @@ mod history;
 mod platform;
 mod settings;
 mod store;
+mod updates;
 
 use std::{
     path::PathBuf,
@@ -307,9 +308,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open history", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause recording", true, false, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Check for updates…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Tucktray", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &pause, &settings, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &pause, &settings, &update, &sep, &quit])?;
+    *app.state::<updates::UpdateState>()
+        .tray_item
+        .lock()
+        .unwrap() = Some(update);
 
     let pause_item = pause.clone();
     *app.state::<AppState>().pause_item.lock().unwrap() = Some(pause.clone());
@@ -323,6 +329,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             // The menu has already flipped the check mark.
             "pause" => set_paused(app, pause_item.is_checked().unwrap_or(false)),
             "settings" => open_settings_window(app),
+            "update" => updates::on_tray_click(app),
             "quit" => app.exit(0),
             _ => {}
         })
@@ -419,7 +426,9 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
         popup_pos_path: dir.join("popup-position.json"),
     });
 
+    app.manage(updates::UpdateState::default());
     build_tray(&handle)?;
+    updates::start_background_checks(&handle);
     apply_popup_size(&handle, show_preview);
 
     let shortcut_ok = apply_shortcut(&handle, &shortcut, None);
@@ -472,6 +481,7 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--background"]),
@@ -491,6 +501,9 @@ pub fn run() {
             commands::set_paused,
             commands::hide_popup,
             commands::set_show_preview,
+            commands::update_status,
+            commands::check_for_update,
+            commands::install_update,
             commands::open_settings,
         ])
         .build(tauri::generate_context!())
