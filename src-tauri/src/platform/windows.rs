@@ -332,6 +332,8 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn init(_data_dir: &std::path::Path) {}
+
 pub fn app_shortcuts_work() -> bool {
     true
 }

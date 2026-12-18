@@ -4,8 +4,10 @@
 //!   made by Tucktray itself, saying whether the copying app marked it private
 //! - `set_read_private(on)`: whether copies marked private are read at all
 //! - `set_clipboard_text(text)`: puts text on the clipboard (tagged as ours)
+//! - `init(data_dir)`: called once at startup with the data folder
 //! - `foreground_window()` / `paste_into(window)`: remember which window was
-//!   active, then later focus it again and send the paste keystroke
+//!   active, then later focus it again and send the paste keystroke (on
+//!   Wayland the handle is a placeholder: the compositor refocuses it)
 //! - `is_own_window(window)`: whether a window belongs to this process
 //! - `protector()`: the OS secret store used to wrap the encryption keys
 //! - `app_shortcuts_work()`: whether an app can register a global shortcut;

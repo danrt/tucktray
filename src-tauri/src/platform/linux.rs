@@ -1,20 +1,17 @@
 //! Linux backend. The clipboard goes through the Wayland data-control
 //! protocol ([`wayland`]); X11 sessions are not supported yet.
 //!
-//! The history key is protected by the desktop keyring ([`keyring`]).
-//! Still to come: pasting into the previous window; until then selecting an
-//! item only copies it.
+//! The history key is protected by the desktop keyring ([`keyring`]), and
+//! pasting goes through the RemoteDesktop portal ([`paste`]).
 
 mod keyring;
+mod paste;
 mod wayland;
 
 pub use wayland::{set_clipboard_text, set_read_private, start_watcher};
 
 use super::WindowHandle;
-use crate::{
-    crypto::SecretProtector,
-    error::{Error, Result},
-};
+use crate::{crypto::SecretProtector, error::Result};
 
 /// Wayland has no API for an app to grab a key combination (the
 /// GlobalShortcuts portal is missing on COSMIC and older desktops), and the
@@ -23,9 +20,15 @@ pub fn app_shortcuts_work() -> bool {
     false
 }
 
-/// Wayland does not tell clients which window is active.
+pub fn init(data_dir: &std::path::Path) {
+    paste::set_data_dir(data_dir);
+}
+
+/// Wayland does not tell clients which window is active, and the compositor
+/// refocuses it on its own when the popup hides. The handle is a placeholder
+/// meaning "the window that had focus".
 pub fn foreground_window() -> Option<WindowHandle> {
-    None
+    Some(WindowHandle(0))
 }
 
 pub fn is_own_window(_window: WindowHandle) -> bool {
@@ -33,9 +36,7 @@ pub fn is_own_window(_window: WindowHandle) -> bool {
 }
 
 pub fn paste_into(_target: WindowHandle) -> Result<()> {
-    Err(Error::Clipboard(
-        "pasting is not supported on Linux yet; the item was copied".into(),
-    ))
+    paste::paste()
 }
 
 pub fn protector() -> Box<dyn SecretProtector> {
