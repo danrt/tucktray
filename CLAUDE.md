@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Tucktray is a private clipboard-history tray app: Tauri 2 (Rust, edition 2024) backend in `src-tauri/`, SvelteKit + Svelte 5 + TypeScript frontend in `src/`. v1 targets **Windows only**: `src-tauri/src/platform/mod.rs` has a `compile_error!` on non-Windows targets, so `cargo build`/`cargo test`/`cargo clippy` fail on Linux/macOS. On those hosts only the frontend commands work (or cross-check with `--target x86_64-pc-windows-msvc` if that toolchain is installed).
+
+## Commands
+
+```sh
+npm install
+npm run tauri dev            # run the app with hot reload
+npm run check                # svelte-check / TypeScript
+npm run build                # build the frontend into build/ (the Rust crate embeds it, so build it before cargo in a clean tree)
+npm run tauri build          # MSI + NSIS installers in src-tauri/target/release/bundle
+
+cd src-tauri
+cargo test                   # all Rust unit tests
+cargo test history::         # one module's tests
+cargo test <test_name>       # a single test by name
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+```
+
+CI (`.github/workflows/ci.yml`, windows-latest) runs exactly: `npm ci`, `npm run check`, `npm run build`, `cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`. Keep all of these clean.
+
+`TUCKTRAY_DATA_DIR=<dir>` points the app at a separate data folder (useful for manual testing without touching the real history).
+
+## Releases and commits
+
+Commits follow Conventional Commits; `cliff.toml` (git-cliff) turns `feat`/`fix`/`perf`/`refactor`/`docs` into release notes and skips `style`/`test`/`chore`/`ci`/`build`. Releasing = push a tag `vX.Y.Z` that matches `version` in `src-tauri/tauri.conf.json` (the release workflow fails otherwise); it builds installers and opens a draft GitHub release. Keep the version in `Cargo.toml`/`package.json` in step.
+
+## Architecture
+
+**Data flow for a copy:** `platform::start_watcher` (Windows: hidden message-only window on its own thread with `AddClipboardFormatListener`) → `lib.rs::on_copy` → checks `paused` and `CaptureFilter::allows` (ignored apps, regex patterns, size limit, private-marked copies) → `History::capture` → `enforce_retention` → emits `history-changed` to the UI.
+
+**Layers (`src-tauri/src/`):**
+- `crypto.rs` — `Vault`: XChaCha20-Poly1305 for payloads plus a keyed BLAKE3 fingerprint for dedup. 64 bytes of key material in `key.bin`, wrapped by a `SecretProtector` (DPAPI in production, `NoopProtector` in tests).
+- `store.rs` — SQLite (`rusqlite`, bundled). Only id, fingerprint, pinned flag and timestamps are in the clear; text and source app are a sealed JSON payload. WAL + `secure_delete`; deletes/edits must also scrub the WAL. Never add a plaintext column or index.
+- `history.rs` — everything is decrypted once at startup into an in-memory `Vec<Row>` (most-recently-used first) with a precomputed lowercase/whitespace-collapsed search key. Search never touches disk. Every mutation goes through `History`, which keeps memory and `Store` in sync. Produces `ItemView` (truncated preview, camelCase-serialized) for the UI.
+- `settings.rs` — `Settings` (serde camelCase, `#[serde(default)]`, persisted as `settings.json`) and the compiled `CaptureFilter`.
+- `platform/` — OS abstraction as free functions (`start_watcher`, `set_clipboard_text`, `foreground_window`, `paste_into`, `is_own_window`, `protector`, `set_read_private`), documented in `platform/mod.rs`. A future `linux.rs` must provide the same set. Text Tucktray writes to the clipboard is tagged with a private `TucktrayOwnContent` format (so the watcher ignores it) and with the opt-out formats that keep it out of Win+V / cloud clipboard.
+- `lib.rs` — `AppState` (Mutex-wrapped history/settings/filter, etc.), tray menu, global shortcut, popup placement/sizing, `setup()` (data dir resolution incl. one-time roaming→local migration, key/db load), and the `invoke_handler` list. `write_atomic` is the helper for files that must not be left half-written.
+- `commands.rs` — `#[tauri::command]` functions called by the UI.
+
+**Frontend:** both windows (`popup`, declared in `tauri.conf.json`, hidden until the shortcut; `settings`, created on demand) load the same page; `src/routes/+page.svelte` picks `Popup.svelte` or `Settings.svelte` by window label. All backend calls go through `src/lib/api.ts`, whose TS interfaces mirror the Rust camelCase-serialized structs.
+
+**Adding a backend command** touches: the function in `commands.rs`, `generate_handler!` in `lib.rs::run`, and a wrapper + types in `src/lib/api.ts`. Tauri plugin/core permissions are deliberately minimal (`src-tauri/capabilities/default.json`) and the CSP in `tauri.conf.json` is strict; the app has no network code — don't add filesystem/shell/network plugins or loosen these without a clear need.
+
+Closing windows must not quit the app (`RunEvent::ExitRequested` is prevented; the popup hides on blur/close). `--background` (used by autostart) suppresses opening settings on launch.
