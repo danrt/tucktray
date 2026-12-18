@@ -69,6 +69,24 @@ npm run tauri build     # MSI and NSIS installers in src-tauri/target/release/bu
 - `src-tauri/src/settings.rs`: settings and capture filters
 - `src-tauri/src/platform/`: OS layer (`windows.rs`); a Linux backend goes next to it
 - `src-tauri/src/lib.rs`, `commands.rs`: tray, shortcut, windows, UI commands
+- `src-tauri/src/updates.rs`: update checks and install
 - `src/lib/Popup.svelte`, `src/lib/Settings.svelte`: the two windows
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+### Releasing
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and
+   `src-tauri/tauri.conf.json`, and write `docs/releases/vX.Y.Z.md`. Its first
+   paragraph is the one-line summary the app shows for the update. Without the file
+   the notes come from the commits (`cliff.toml`).
+2. Push to `main`, wait for CI, then push the tag: `git tag -a vX.Y.Z -m "Tucktray X.Y.Z" && git push origin vX.Y.Z`.
+3. The Release workflow builds signed installers and opens a **draft** in the public
+   [danrt/tucktray-releases](https://github.com/danrt/tucktray-releases) repo. Check it,
+   then publish it: installed copies only see published releases.
+
+Secrets on this repo: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+(the update-signing key; the files live in `%USERPROFILE%\.tauri\` and must be backed
+up: without them installed copies can never update again), and `RELEASES_TOKEN`
+(a fine-grained token with Contents: read and write on the releases repo; renew it
+before it expires).
