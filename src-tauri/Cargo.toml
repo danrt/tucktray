@@ -30,6 +30,14 @@ regex = "1.13.2"
 thiserror = "2.0.21"
 tauri-plugin-updater = "2.14.1"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Pure-Rust Wayland client (no libwayland link); data-control is how a
+# background app may watch and set the clipboard on Wayland.
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+rustix = { version = "1.1.6", features = ["event"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = [
   "Win32_Foundation",

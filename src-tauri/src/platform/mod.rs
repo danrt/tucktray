@@ -9,7 +9,7 @@
 //! - `is_own_window(window)`: whether a window belongs to this process
 //! - `protector()`: the OS secret store used to wrap the encryption keys
 //!
-//! v1 ships the Windows backend only; Linux will add `linux.rs` beside it.
+//! Backends: `windows.rs` and `linux.rs` (Wayland; X11 is not supported yet).
 
 /// One copy event seen on the clipboard.
 #[derive(Debug, Clone)]
@@ -31,5 +31,10 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::*;
 
-#[cfg(not(windows))]
-compile_error!("Tucktray v1 supports Windows only; the Linux backend is planned");
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use self::linux::*;
+
+#[cfg(not(any(windows, target_os = "linux")))]
+compile_error!("Tucktray supports Windows and Linux only");
