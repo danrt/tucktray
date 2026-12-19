@@ -85,8 +85,26 @@
     }
   }
 
-  const activate = (item: Item | null, paste: boolean) =>
-    item && run(() => api.activate(item.id, paste));
+  /** How long "Copied" shows before the popup closes, when nothing is pasted. */
+  const COPIED_MS = 650;
+  let copied = $state(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function activate(item: Item | null, paste: boolean) {
+    if (!item) return;
+    error = null;
+    try {
+      if (await api.activate(item.id, paste)) return; // pasted; the popup is already gone
+      copied = true;
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => {
+        copied = false;
+        api.hidePopup();
+      }, COPIED_MS);
+    } catch (e) {
+      error = message(e);
+    }
+  }
   const togglePin = (item: Item | null) =>
     item && run(() => api.setPinned(item.id, !item.pinned));
   const remove = (item: Item | null) => item && run(() => api.remove(item.id));
@@ -116,6 +134,8 @@
   }
 
   function reset() {
+    clearTimeout(copiedTimer);
+    copied = false;
     query = "";
     selected = 0;
     editing = false;
@@ -376,6 +396,8 @@
   <footer onmousedown={drag}>
     {#if error}
       <span class="error" role="alert">{error}</span>
+    {:else if copied}
+      <span class="copied" role="status">Copied. Press <kbd>Ctrl</kbd> <kbd>V</kbd> to paste it.</span>
     {:else}
       <span><kbd>Enter</kbd> {pasteVerb.toLowerCase()}</span>
       {#if showPreview && status?.pasteOnSelect !== false}<span><kbd>Shift</kbd> <kbd>Enter</kbd> copy only</span>{/if}
@@ -663,5 +685,9 @@
   .error {
     color: var(--danger);
     white-space: normal;
+  }
+  .copied {
+    color: var(--accent);
+    font-weight: 600;
   }
 </style>

@@ -141,6 +141,17 @@
     <h1>Tucktray settings</h1>
     <p class="lede">Your history stays on this computer, encrypted with a key {status?.platform === "linux" ? "kept in your desktop keyring" : "tied to your Windows account"}. It is never sent anywhere; the only thing Tucktray fetches from the internet is the update check, which you can turn off below.</p>
 
+    {#if status?.firstRun && saved}
+      <div class="welcome" role="note">
+        <p class="welcome-title">Tucktray is running</p>
+        {#if status.appShortcuts}
+          <p>Press {#each saved.shortcut.split("+") as key, i}{#if i}&nbsp;{/if}<kbd>{key}</kbd>{/each} anywhere to open your clipboard history. Closing this window keeps Tucktray in the tray.</p>
+        {:else}
+          <p>Bind the command below to a key to open your clipboard history. Closing this window keeps Tucktray in the tray.</p>
+        {/if}
+      </div>
+    {/if}
+
     <section>
       <h2>Opening the history</h2>
       {#if status && !status.appShortcuts}
@@ -329,6 +340,21 @@
     margin: 0 0 20px;
     color: var(--muted);
     max-width: 60ch;
+  }
+  .welcome {
+    margin: 0 0 20px;
+    padding: 12px 16px;
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    background: var(--accent-soft);
+  }
+  .welcome p {
+    margin: 0;
+    max-width: 60ch;
+  }
+  .welcome .welcome-title {
+    margin-bottom: 4px;
+    font-weight: 600;
   }
   section {
     padding: 4px 18px;

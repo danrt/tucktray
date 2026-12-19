@@ -29,21 +29,27 @@ pub fn item_text(state: State<AppState>, id: i64) -> Result<String> {
     Ok(state.history.lock().unwrap().get(id)?.text.clone())
 }
 
-/// Makes an item the current clipboard content, closes the popup and,
-/// when `paste` is set and enabled in settings, pastes into the previous window.
+/// Makes an item the current clipboard content and, when `paste` is set and
+/// enabled in settings, closes the popup and pastes into the previous window.
+/// Returns whether it pastes. When it doesn't, the popup stays open so the UI
+/// can confirm the copy, then closes itself.
 #[tauri::command]
-pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: bool) -> Result<()> {
+pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: bool) -> Result<bool> {
     let text = state.history.lock().unwrap().get(id)?.text.clone();
     platform::set_clipboard_text(&text)?;
     state.history.lock().unwrap().use_item(id, now_ms())?;
 
     let target = state.prev_window.lock().unwrap().take();
     let paste = paste && state.settings.lock().unwrap().paste_on_select;
-    if let Some(w) = app.get_webview_window(POPUP) {
+    let target = target.filter(|_| paste);
+    if target.is_some()
+        && let Some(w) = app.get_webview_window(POPUP)
+    {
         let _ = w.hide();
     }
     changed(&app);
-    if let (true, Some(target)) = (paste, target) {
+    let pastes = target.is_some();
+    if let Some(target) = target {
         std::thread::spawn(move || {
             if let Err(e) = platform::paste_into(target) {
                 eprintln!("tucktray: paste failed: {e}");
@@ -51,7 +57,7 @@ pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: boo
             }
         });
     }
-    Ok(())
+    Ok(pastes)
 }
 
 #[tauri::command]
@@ -148,6 +154,8 @@ pub struct Status {
     paste_keys_per_app: bool,
     /// `windows` or `linux`, for wording that depends on the OS.
     platform: &'static str,
+    /// True while the first session runs: Settings then greets the user.
+    first_run: bool,
 }
 
 #[tauri::command]
@@ -165,6 +173,7 @@ pub fn get_status(state: State<AppState>) -> Status {
         knows_copy_source: platform::knows_copy_source(),
         paste_keys_per_app: platform::paste_keys_per_app(),
         platform: std::env::consts::OS,
+        first_run: state.first_run,
     }
 }
 

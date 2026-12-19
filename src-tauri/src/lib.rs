@@ -75,6 +75,8 @@ pub struct AppState {
     /// Last on-screen position of the popup (physical pixels).
     pub last_popup_pos: Mutex<Option<(i32, i32)>>,
     pub popup_pos_path: PathBuf,
+    /// No settings file existed when this session started.
+    pub first_run: bool,
 }
 
 pub fn set_paused(app: &AppHandle, paused: bool) {
@@ -474,6 +476,7 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         pause_item: Mutex::new(None),
         last_popup_pos: Mutex::new(load_popup_position(&dir.join("popup-position.json"))),
         popup_pos_path: dir.join("popup-position.json"),
+        first_run,
     });
 
     app.manage(updates::UpdateState::default());

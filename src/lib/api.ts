@@ -52,12 +52,15 @@ export interface Status {
   knowsCopySource: boolean;
   pasteKeysPerApp: boolean;
   platform: "windows" | "linux";
+  /** True during the first session after install: Settings shows a welcome. */
+  firstRun: boolean;
 }
 
 export const api = {
   listItems: (query: string) => invoke<Item[]>("list_items", { query }),
   itemText: (id: number) => invoke<string>("item_text", { id }),
-  activate: (id: number, paste: boolean) => invoke<void>("activate_item", { id, paste }),
+  /** Resolves to whether the item is pasted; if not, the popup is still open. */
+  activate: (id: number, paste: boolean) => invoke<boolean>("activate_item", { id, paste }),
   setPinned: (id: number, pinned: boolean) => invoke<void>("set_pinned", { id, pinned }),
   remove: (id: number) => invoke<void>("delete_item", { id }),
   update: (id: number, text: string) => invoke<void>("update_item", { id, text }),
