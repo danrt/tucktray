@@ -1,11 +1,23 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "targets": ["deb", "rpm", "appimage"],
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
     "category": "Utility",
     "linux": {
       "deb": {
-        "section": "utils"
+        "section": "utils",
+        "recommends": [
+          "libgtk-layer-shell0"
+        ]
+      },
+      "rpm": {
+        "recommends": [
+          "gtk-layer-shell"
+        ]
       }
     }
   }

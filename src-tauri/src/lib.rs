@@ -495,6 +495,7 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     platform::start_watcher(move |c| on_copy(&watcher_app, c))?;
 
     if let Some(popup) = app.get_webview_window(POPUP) {
+        platform::prepare_popup(&popup);
         let p = popup.clone();
         let app_for_popup = handle.clone();
         popup.on_window_event(move |e| match e {

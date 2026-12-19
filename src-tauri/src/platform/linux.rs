@@ -7,6 +7,7 @@
 mod cosmic_toplevel;
 mod dialogs;
 mod keyring;
+mod layer_shell;
 mod paste;
 mod terminal;
 mod wayland;
@@ -68,4 +69,12 @@ pub fn paste_into(_target: WindowHandle) -> Result<()> {
 
 pub fn protector() -> Box<dyn SecretProtector> {
     Box::new(keyring::SecretService::new())
+}
+
+/// Makes the popup a layer surface where possible (see `layer_shell.rs`);
+/// otherwise it stays a normal window.
+pub fn prepare_popup(popup: &tauri::WebviewWindow) {
+    if let Ok(window) = popup.gtk_window() {
+        layer_shell::make_layer(&window);
+    }
 }

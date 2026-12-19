@@ -345,6 +345,9 @@ pub fn paste_keys_per_app() -> bool {
 
 pub fn set_terminal_apps(_apps: &[String]) {}
 
+/// The popup is an ordinary window on Windows.
+pub fn prepare_popup(_popup: &tauri::WebviewWindow) {}
+
 /// A blocking error box, for failures that stop Tucktray from starting.
 pub fn show_fatal_error(message: &str) {
     let text = windows::core::HSTRING::from(format!("Tucktray cannot start.\n\n{message}"));
