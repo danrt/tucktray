@@ -4622,7 +4622,9 @@ dependencies = [
  "wayland-protocols",
  "wayland-protocols-wlr",
  "wayland-scanner",
+ "webview2-com",
  "windows 0.101.0",
+ "windows-core 0.62.2",
  "zbus",
 ]
 

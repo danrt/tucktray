@@ -13,6 +13,9 @@
 //! - `can_place_windows()`: whether the app may read the pointer position
 //!   and move its own windows (not on Wayland, where the compositor does)
 //! - `knows_copy_source()`: whether `Captured::source` can be filled in
+//! - `prepare_webview(builder)`: applied to every window before it is built,
+//!   on the main thread (Windows gives it a WebView2 environment that keeps
+//!   crash dumps local)
 //! - `prepare_popup(window)`: called once at startup, before the popup is
 //!   first shown (Linux makes it a layer-shell surface when it can)
 //! - `paste_keys_per_app()` / `set_terminal_apps(apps)`: whether the paste

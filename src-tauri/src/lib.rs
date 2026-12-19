@@ -299,15 +299,23 @@ pub fn open_settings_window(app: &AppHandle) {
         let _ = win.set_focus();
         return;
     }
-    let built = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
-        .title("Tucktray settings")
-        .inner_size(620.0, 720.0)
-        .min_inner_size(480.0, 480.0)
-        .center()
-        .build();
-    if let Err(e) = built {
-        eprintln!("tucktray: cannot open settings: {e}");
-    }
+    // Windows are built on the main thread, where the WebView2 environment
+    // lives; commands and update checks call this from other threads.
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if app.get_webview_window(SETTINGS).is_some() {
+            return; // opened twice in a row
+        }
+        let builder =
+            WebviewWindowBuilder::new(&app, SETTINGS, WebviewUrl::App("index.html".into()))
+                .title("Tucktray settings")
+                .inner_size(620.0, 720.0)
+                .min_inner_size(480.0, 480.0)
+                .center();
+        if let Err(e) = platform::prepare_webview(builder).build() {
+            eprintln!("tucktray: cannot open settings: {e}");
+        }
+    });
 }
 
 /// Replaces the registered global shortcut. On failure the old one is restored.
@@ -478,6 +486,19 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         popup_pos_path: dir.join("popup-position.json"),
         first_run,
     });
+
+    // The popup is declared in tauri.conf.json with `create: false` so that
+    // it can get the platform's webview setup first.
+    let popup_config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == POPUP)
+        .cloned()
+        .ok_or_else(|| Error::Invalid("the popup window is not configured".into()))?;
+    platform::prepare_webview(WebviewWindowBuilder::from_config(&handle, &popup_config)?)
+        .build()?;
 
     app.manage(updates::UpdateState::default());
     build_tray(&handle)?;

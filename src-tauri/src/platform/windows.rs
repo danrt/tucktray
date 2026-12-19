@@ -16,8 +16,11 @@ use windows::{
             CloseHandle, GlobalFree, HANDLE, HGLOBAL, HLOCAL, HWND, LPARAM, LRESULT, LocalFree,
             WPARAM,
         },
-        Security::Cryptography::{
-            CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+        Security::{
+            Cryptography::{
+                CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+            },
+            GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
         },
         System::{
             DataExchange::{
@@ -29,8 +32,8 @@ use windows::{
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::CF_UNICODETEXT,
             Threading::{
-                GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32,
-                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+                GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
             },
         },
         UI::{
@@ -41,13 +44,17 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
                 GetMessageW, GetWindowThreadProcessId, HWND_MESSAGE, KillTimer, MB_ICONERROR,
-                MB_OK, MSG, MessageBoxW, RegisterClassW, SetForegroundWindow, SetTimer,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
+                MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, MessageBoxW,
+                RegisterClassW, SetForegroundWindow, SetTimer, WINDOW_EX_STYLE, WINDOW_STYLE,
+                WM_CLIPBOARDUPDATE, WM_TIMER, WNDCLASSW,
             },
         },
     },
     core::{PCWSTR, PWSTR, w},
 };
+
+mod webview;
+pub use webview::prepare_webview;
 
 use super::{Captured, WindowHandle};
 use crate::{
@@ -332,7 +339,9 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn init(_data_dir: &std::path::Path) {}
+pub fn init(data_dir: &std::path::Path) {
+    webview::set_data_dir(data_dir.to_path_buf());
+}
 
 pub fn knows_copy_source() -> bool {
     true
@@ -354,8 +363,65 @@ pub fn show_fatal_error(message: &str) {
     unsafe { MessageBoxW(None, &text, w!("Tucktray"), MB_OK | MB_ICONERROR) };
 }
 
-/// Paste failures on Windows are rare (focus moved away) and stay quiet.
-pub fn notify_error(_summary: &str, _body: &str) {}
+/// A warning box, for failures the user should know about but that don't
+/// stop Tucktray (a paste that couldn't be sent). Blocks the calling thread
+/// until dismissed, so call it from a worker thread.
+pub fn notify_error(summary: &str, body: &str) {
+    let text = windows::core::HSTRING::from(format!("{summary}\n\n{body}"));
+    unsafe {
+        MessageBoxW(
+            None,
+            &text,
+            w!("Tucktray"),
+            MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+        )
+    };
+}
+
+/// Whether the process is elevated (run as administrator). A token we may
+/// not even read belongs to a process above ours, which counts as elevated.
+fn process_elevated(process: HANDLE) -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token).is_err() {
+            return true;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elevation as *mut _ as *mut c_void),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        );
+        let _ = CloseHandle(token);
+        ok.is_ok() && elevation.TokenIsElevated != 0
+    }
+}
+
+/// Windows silently drops keystrokes sent to an elevated app from a
+/// non-elevated one (UIPI), so this has to be checked before pasting.
+fn input_blocked(hwnd: HWND) -> bool {
+    unsafe {
+        if process_elevated(GetCurrentProcess()) {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(process) => {
+                let elevated = process_elevated(process);
+                let _ = CloseHandle(process);
+                elevated
+            }
+            Err(_) => true,
+        }
+    }
+}
 
 pub fn can_place_windows() -> bool {
     true
@@ -398,6 +464,11 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
 /// Focuses `target` and sends Ctrl+V to it.
 pub fn paste_into(target: WindowHandle) -> Result<()> {
     let hwnd = HWND(target.0 as *mut c_void);
+    if input_blocked(hwnd) {
+        return Err(Error::Clipboard(
+            "Windows doesn't let Tucktray type into apps running as administrator".into(),
+        ));
+    }
     unsafe {
         let _ = SetForegroundWindow(hwnd);
         // Give the target a moment to become active and process focus messages.

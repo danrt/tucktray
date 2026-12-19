@@ -13,6 +13,7 @@
     "windows": [
       {
         "label": "popup",
+        "create": false,
         "title": "Tucktray",
         "url": "index.html",
         "width": 760,

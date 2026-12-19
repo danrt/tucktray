@@ -6,7 +6,7 @@ use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::{
     AppState, EV_HISTORY_CHANGED, POPUP, apply_autostart, apply_popup_size, apply_shortcut,
-    error::Result,
+    error::{Error, Result},
     history::ItemView,
     now_ms, open_settings_window, platform,
     settings::{CaptureFilter, Settings},
@@ -53,11 +53,26 @@ pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: boo
         std::thread::spawn(move || {
             if let Err(e) = platform::paste_into(target) {
                 eprintln!("tucktray: paste failed: {e}");
-                platform::notify_error("Tucktray could not paste", &e.to_string());
+                platform::notify_error("Tucktray could not paste", &paste_failure(&e));
             }
         });
     }
     Ok(pastes)
+}
+
+/// The message shown when a paste fails: the reason, and that the text is
+/// still on the clipboard to paste by hand.
+fn paste_failure(e: &Error) -> String {
+    let reason = match e {
+        Error::Clipboard(m) => m.clone(),
+        other => other.to_string(),
+    };
+    let mut chars = reason.chars();
+    let reason = chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+        .unwrap_or_default();
+    format!("{reason}. The text is on the clipboard: paste it with Ctrl+V.")
 }
 
 #[tauri::command]

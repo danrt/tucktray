@@ -47,11 +47,16 @@ wayland-backend = "0.3.17"
 libloading = "0.9.1"
 
 [target.'cfg(windows)'.dependencies]
+# The WebView2 environment is created here (with crash uploads off) rather
+# than by Tauri. These must match the versions wry uses.
+webview2-com = "0.39.1"
+windows-core-wv2 = { package = "windows-core", version = "0.62.2" }
 windows = { version = "0.101.0", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Security_Cryptography",
+  "Win32_System_Com",
   "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",

@@ -123,7 +123,7 @@ fn portal_error(e: ashpd::Error) -> Error {
     match e {
         ashpd::Error::Response(ResponseError::Cancelled) => {
             DECLINED.store(true, Ordering::Relaxed);
-            Error::Clipboard("pasting was not allowed; the item is copied".into())
+            Error::Clipboard("pasting was not allowed".into())
         }
         ashpd::Error::PortalNotFound(_) => Error::Clipboard(
             "this desktop has no remote-desktop portal, so Tucktray cannot paste".into(),

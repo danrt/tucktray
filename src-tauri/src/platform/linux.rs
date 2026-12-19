@@ -44,6 +44,13 @@ pub fn app_shortcuts_work() -> bool {
     false
 }
 
+/// WebKitGTK needs nothing extra: Tauri's defaults are kept.
+pub fn prepare_webview<'a>(
+    builder: tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle>,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    builder
+}
+
 pub fn init(data_dir: &std::path::Path) {
     paste::set_data_dir(data_dir);
 }
