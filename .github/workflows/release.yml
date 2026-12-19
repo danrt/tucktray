@@ -1,27 +1,23 @@
 name: Release
 
 # Push a tag like v0.3.0 to build signed installers for Windows (MSI, NSIS)
-# and Linux (deb, rpm, AppImage) and open a draft release in the public
-# danrt/tucktray-releases repository. Publishing that draft is what makes
-# installed copies offer the update (they read latest.json from the latest
-# published release). The tag must match src-tauri/tauri.conf.json.
+# and Linux (deb, rpm, AppImage) and open a draft release in this repository.
+# Publishing that draft is what makes installed copies offer the update (they
+# read latest.json from the latest published release). The tag must match
+# src-tauri/tauri.conf.json.
 #
 # prepare creates the draft once; the build jobs upload into it; latest-json
 # writes the updater manifest at the end, so parallel builds never race on
 # creating the release or on editing latest.json.
 #
 # Secrets: TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-# sign the update packages; RELEASES_TOKEN is a fine-grained token with
-# "Contents: read and write" on danrt/tucktray-releases only.
+# sign the update packages. Everything else uses the built-in GITHUB_TOKEN.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: read # the release goes to the other repo, using RELEASES_TOKEN
-
-env:
-  RELEASES_REPO: danrt/tucktray-releases
+  contents: write # create the draft release and upload to it
 
 jobs:
   prepare:
@@ -31,12 +27,10 @@ jobs:
       release_id: ${{ steps.draft.outputs.id }}
       summary: ${{ steps.body.outputs.summary }}
     steps:
-      - name: Check the release secrets are set
+      - name: Check the signing key is set
         env:
-          HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
           HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
-          [ "$HAS_TOKEN" = true ] || { echo "Secret RELEASES_TOKEN is missing (see the comment at the top of release.yml)"; exit 1; }
           [ "$HAS_KEY" = true ] || { echo "Secret TAURI_SIGNING_PRIVATE_KEY is missing"; exit 1; }
 
       - uses: actions/checkout@v7
@@ -83,15 +77,15 @@ jobs:
       - name: Create the draft release
         id: draft
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          id=$(gh api "repos/$RELEASES_REPO/releases" --paginate \
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
             --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" | head -n1)
           if [ -z "$id" ]; then
             id=$(jq -n --arg tag "$TAG" --rawfile body release-body.md \
               '{tag_name: $tag, name: ("Tucktray " + $tag), body: $body, draft: true, prerelease: ($tag | contains("-")), target_commitish: "main"}' \
-              | gh api "repos/$RELEASES_REPO/releases" --input - --jq .id)
+              | gh api "repos/$GITHUB_REPOSITORY/releases" --input - --jq .id)
           fi
           [ -n "$id" ] || { echo "could not create the draft release"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -131,12 +125,10 @@ jobs:
       - name: Build signed installers and upload them to the draft
         uses: tauri-apps/tauri-action@action-v1.0.1
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          owner: danrt
-          repo: tucktray-releases
           releaseId: ${{ needs.prepare.outputs.release_id }}
           uploadUpdaterJson: false # written once by the latest-json job
 
@@ -151,11 +143,11 @@ jobs:
       - name: Write and upload latest.json
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           SUMMARY: ${{ needs.prepare.outputs.summary }}
           TAG: ${{ github.ref_name }}
         run: |
-          $repo = $env:RELEASES_REPO; $tag = $env:TAG
+          $repo = $env:GITHUB_REPOSITORY; $tag = $env:TAG
           gh release download $tag -R $repo -p "*.sig" -D sigs --clobber
           if ($LASTEXITCODE) { throw "could not download the signatures" }
           $names = (gh release view $tag -R $repo --json assets | ConvertFrom-Json).assets.name

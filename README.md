@@ -9,7 +9,7 @@ Private, fast clipboard history for Windows and Linux (Wayland).
 - Type to search, **Enter** to paste the item into the app you were using.
 - Pin, edit and delete items from the keyboard.
 
-Installers are on the [releases page](https://github.com/danrt/tucktray-releases/releases):
+Installers are on the [releases page](https://github.com/danrt/tucktray/releases):
 an MSI or setup.exe for Windows, and a deb, rpm or AppImage for Linux (Linux packages
 start with the first release after 0.2.1).
 
@@ -89,7 +89,7 @@ Settings shows the exact command to use, with a Copy button.
   honour.
 - "Pause recording" in the tray menu stops recording until you resume.
 - Your history never leaves the computer. The only network access is the update check
-  against the public `danrt/tucktray-releases` repository (can be turned off in
+  against this repository's releases (can be turned off in
   settings); updates are signature-checked before they run. The web UI runs under a
   strict CSP, has no network access, and can only call Tucktray's own commands.
 
@@ -142,15 +142,17 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
    the notes come from the commits (`cliff.toml`).
 2. Push to `main`, wait for CI, then push the tag: `git tag -a vX.Y.Z -m "Tucktray X.Y.Z" && git push origin vX.Y.Z`.
 3. The Release workflow builds signed installers for Windows (MSI, NSIS) and Linux
-   (deb, rpm, AppImage) and opens a **draft** in the public
-   [danrt/tucktray-releases](https://github.com/danrt/tucktray-releases) repo. Check it,
-   then publish it: installed copies only see published releases.
+   (deb, rpm, AppImage) and opens a **draft** release here. Check it, then publish it:
+   installed copies only see published releases.
 
 Secrets on this repo: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 (the update-signing key; the files live in `%USERPROFILE%\.tauri\` and must be backed
-up: without them installed copies can never update again), and `RELEASES_TOKEN`
-(a fine-grained token with Contents: read and write on the releases repo; renew it
-before it expires).
+up: without them installed copies can never update again).
+
+Versions up to 0.3.1 look for updates in
+[danrt/tucktray-releases](https://github.com/danrt/tucktray-releases), so that repository
+has to stay up. Its latest release needs a `latest.json` that points to a version here
+that is newer than 0.3.1; from then on those copies update from this repository.
 
 ## License
 

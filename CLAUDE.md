@@ -33,7 +33,7 @@ CI (`.github/workflows/ci.yml`, on windows-latest and ubuntu-24.04) runs exactly
 Commits follow Conventional Commits; `cliff.toml` (git-cliff) turns `feat`/`fix`/`perf`/`refactor`/`docs` into release notes and skips `style`/`test`/`chore`/`ci`/`build`. Releasing = push a tag `vX.Y.Z` that matches `version` in `src-tauri/tauri.conf.json` (the release workflow fails otherwise). Keep the version in `Cargo.toml`/`package.json` in step. The README's "Releasing" section has the full steps.
 
 The release workflow has three jobs:
-1. `prepare` checks the tag and creates one draft in the public `danrt/tucktray-releases` repo.
+1. `prepare` checks the tag and creates one draft release in this repo. (Versions up to 0.3.1 update from `danrt/tucktray-releases`; see the README's "Releasing" section.)
 2. `build` runs on Windows and on ubuntu-22.04 and uploads into that draft by `releaseId`. It produces MSI and NSIS installers, plus deb, rpm and AppImage packages, each with a `.sig`.
 3. `latest-json` writes the updater manifest from the uploaded `.sig` files and then deletes them from the draft (people mistook them for installers), with keys `windows-x86_64[-nsis|-msi]` and `linux-x86_64[-appimage|-deb|-rpm]`.
 
@@ -53,7 +53,7 @@ Builds don't upload `latest.json` themselves, so the parallel builds can't race 
 - `platform/linux/keyring.rs` — the Linux counterpart of DPAPI. A random wrapping key is stored in the Secret Service keyring (`oo7`; items with attribute `application=dev.tucktray.app`), and `key.bin` holds the history key material sealed with it. With no keyring the app refuses to start; it never falls back to an unprotected key file. `cargo test -- --ignored live_keyring_roundtrip` exercises the real keyring using a throwaway entry.
 - `platform/linux/paste.rs` — Wayland paste: the compositor refocuses the previous window when the popup hides (so `foreground_window()` returns a placeholder handle), then Ctrl+V (modifiers sent by keycode, since a keysym Ctrl isn't held on COSMIC's portal; V by keysym) (Ctrl+Shift+V when `terminal.rs` judges the active app at popup-open a terminal: a user list in settings, the desktop file's `TerminalEmulator` category, or the app id's name) is sent through the RemoteDesktop portal (`ashpd`), by keysym with a keycode fallback. The one-time consent is kept as a restore token in `paste-permission.token` in the data folder; one portal session stays open while the app runs. If the user declines, the app doesn't ask again until it restarts.
 - `platform/linux/layer_shell.rs` — `prepare_popup` makes the popup a wlr-layer-shell overlay (no dock/Alt+Tab entry, centered, exclusive keyboard) through libgtk-layer-shell loaded at runtime with `libloading`. Without the library (a deb/rpm "recommends", not a dependency) the popup stays a normal window. Must run before the popup is first shown.
-- `updates.rs` — signed auto-updates via `tauri-plugin-updater` from the public releases repo; offered, never installed silently.
+- `updates.rs` — signed auto-updates via `tauri-plugin-updater` from this repo's GitHub releases; offered, never installed silently.
 - `lib.rs` — `AppState` (Mutex-wrapped history/settings/filter, etc.), tray menu, global shortcut, popup placement/sizing, `setup()` (data dir resolution incl. one-time roaming→local migration, key/db load), and the `invoke_handler` list. `write_atomic` is the helper for files that must not be left half-written.
 - `commands.rs` — `#[tauri::command]` functions called by the UI.
 

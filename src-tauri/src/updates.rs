@@ -1,4 +1,4 @@
-//! Signed auto-updates from the public releases repository.
+//! Signed auto-updates from the GitHub releases of danrt/tucktray.
 //!
 //! The app checks shortly after start and then every few hours (if enabled),
 //! and on demand from the tray or Settings. A found update is only installed
@@ -84,7 +84,7 @@ fn publish(app: &AppHandle) {
     let _ = app.emit(EV_UPDATE_STATUS, info);
 }
 
-/// Asks the releases repository whether a newer version exists.
+/// Asks GitHub whether a newer version has been released.
 pub async fn check(app: &AppHandle) -> Result<UpdateInfo> {
     let s = app.state::<UpdateState>();
     if s.checking.swap(true, Ordering::Relaxed) {
