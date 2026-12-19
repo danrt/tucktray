@@ -1,0 +1,63 @@
+name: Bug report
+description: Something in Tucktray doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Please don't include anything from your clipboard history, and check screenshots for private text before adding them.
+
+        Found a security problem? Please [report it privately](https://github.com/danrt/tucktray/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tucktray version
+      description: Shown in Settings under Updates.
+      placeholder: 0.3.1
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux, COSMIC
+        - Linux, KDE Plasma
+        - Linux, Sway
+        - Linux, Hyprland
+        - Linux, other desktop
+    validations:
+      required: true
+  - type: input
+    id: distribution
+    attributes:
+      label: Linux distribution and version
+      placeholder: Pop!_OS 24.04
+  - type: dropdown
+    id: package
+    attributes:
+      label: How did you install it?
+      options:
+        - setup.exe
+        - MSI
+        - deb
+        - rpm
+        - AppImage
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Messages or terminal output
+      description: Optional. Any error Tucktray showed, or what it prints when started from a terminal. Remove private text first.
+      render: text
