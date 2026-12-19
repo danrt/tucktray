@@ -170,37 +170,54 @@ async fn start() -> Result<Live> {
     Ok(Live { proxy, session })
 }
 
+/// Modifiers go by keycode: a keysym press of Ctrl reaches the app as a key
+/// but, on COSMIC's portal, doesn't count as held, so the app got a bare "v".
+/// V goes by keysym, so it is V on any keyboard layout; portals that refuse
+/// keysyms get its keycode instead.
 async fn send_paste(l: &Live, modifiers: &[Key]) -> ashpd::Result<()> {
     if press(l, modifiers, true).await.is_ok() {
         return Ok(());
-    }
-    // Some portals only take keycodes. Make sure no modifier is left held.
-    for m in modifiers {
-        let _ = l
-            .proxy
-            .notify_keyboard_keysym(&l.session, m.keysym, KeyState::Released)
-            .await;
     }
     press(l, modifiers, false).await
 }
 
 /// Holds `modifiers` (in order), taps V, then releases them (in reverse).
-async fn press(l: &Live, modifiers: &[Key], by_keysym: bool) -> ashpd::Result<()> {
-    let steps = modifiers
-        .iter()
-        .map(|&k| (k, KeyState::Pressed))
-        .chain([(V, KeyState::Pressed), (V, KeyState::Released)])
-        .chain(modifiers.iter().rev().map(|&k| (k, KeyState::Released)));
-    for (key, state) in steps {
+/// Modifiers are released even when a step fails, so none is left held.
+async fn press(l: &Live, modifiers: &[Key], v_by_keysym: bool) -> ashpd::Result<()> {
+    let mut held = 0;
+    let mut result = Ok(());
+    for m in modifiers {
+        result = key_by_code(l, *m, KeyState::Pressed).await;
+        if result.is_err() {
+            break;
+        }
+        held += 1;
+    }
+    if result.is_ok() {
+        result = tap_v(l, v_by_keysym).await;
+    }
+    for m in modifiers[..held].iter().rev() {
+        let released = key_by_code(l, *m, KeyState::Released).await;
+        result = result.and(released);
+    }
+    result
+}
+
+async fn tap_v(l: &Live, by_keysym: bool) -> ashpd::Result<()> {
+    for state in [KeyState::Pressed, KeyState::Released] {
         if by_keysym {
             l.proxy
-                .notify_keyboard_keysym(&l.session, key.keysym, state)
+                .notify_keyboard_keysym(&l.session, V.keysym, state)
                 .await?;
         } else {
-            l.proxy
-                .notify_keyboard_keycode(&l.session, key.keycode, state)
-                .await?;
+            key_by_code(l, V, state).await?;
         }
     }
     Ok(())
+}
+
+async fn key_by_code(l: &Live, key: Key, state: KeyState) -> ashpd::Result<()> {
+    l.proxy
+        .notify_keyboard_keycode(&l.session, key.keycode, state)
+        .await
 }
