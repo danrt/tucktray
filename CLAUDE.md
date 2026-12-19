@@ -35,7 +35,7 @@ Commits follow Conventional Commits; `cliff.toml` (git-cliff) turns `feat`/`fix`
 The release workflow has three jobs:
 1. `prepare` checks the tag and creates one draft in the public `danrt/tucktray-releases` repo.
 2. `build` runs on Windows and on ubuntu-22.04 and uploads into that draft by `releaseId`. It produces MSI and NSIS installers, plus deb, rpm and AppImage packages, each with a `.sig`.
-3. `latest-json` writes the updater manifest from the uploaded `.sig` files, with keys `windows-x86_64[-nsis|-msi]` and `linux-x86_64[-appimage|-deb|-rpm]`.
+3. `latest-json` writes the updater manifest from the uploaded `.sig` files and then deletes them from the draft (people mistook them for installers), with keys `windows-x86_64[-nsis|-msi]` and `linux-x86_64[-appimage|-deb|-rpm]`.
 
 Builds don't upload `latest.json` themselves, so the parallel builds can't race on it. The updater picks its entry by the bundle type stamped into the binary, and installs deb/rpm updates with `pkexec`. Linux bundle settings live in `src-tauri/tauri.linux.conf.json`, which Tauri merges over `tauri.conf.json` on Linux. `npm run tauri build -- --no-sign` builds locally without the signing key.
 

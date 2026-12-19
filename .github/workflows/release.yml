@@ -141,8 +141,8 @@ jobs:
           uploadUpdaterJson: false # written once by the latest-json job
 
   # The updater looks for "<os>-<arch>-<bundle type>" first, then "<os>-<arch>".
-  # Every URL is a plain download link, and every signature must match the
-  # .sig file uploaded next to its package.
+  # Every URL is a plain download link, and every signature comes from the
+  # .sig file uploaded next to its package; those files are then removed.
   latest-json:
     name: Write latest.json
     needs: [prepare, build]
@@ -191,4 +191,11 @@ jobs:
           [IO.File]::WriteAllText("$PWD/latest/latest.json", ($j | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
           gh release upload $tag latest/latest.json -R $repo --clobber
           if ($LASTEXITCODE) { throw "could not upload latest.json" }
+          # latest.json now holds the signatures, and people mistake the .sig
+          # files for installers. Last step, so a failure above keeps them.
+          # To run this job again afterwards, re-run the build jobs too.
+          foreach ($sig in ($names | Where-Object { $_ -like "*.sig" })) {
+            gh release delete-asset $tag $sig -R $repo --yes
+            if ($LASTEXITCODE) { throw "could not remove $sig" }
+          }
           Get-Content latest/latest.json
