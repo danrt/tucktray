@@ -10,6 +10,7 @@ mod keyring;
 mod layer_shell;
 mod paste;
 mod terminal;
+mod virtual_keyboard;
 mod wayland;
 
 pub use dialogs::{notify_error, show_fatal_error};

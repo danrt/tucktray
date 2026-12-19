@@ -33,7 +33,8 @@ start with the first release after 0.2.1).
 
 Tucktray runs on Wayland desktops that let a clipboard manager watch the clipboard
 (the `ext-data-control` or `wlr-data-control` protocol). It is tested on COSMIC
-(Pop!_OS 24.04). KDE Plasma, Sway and Hyprland offer the protocol too, but are untested.
+(Pop!_OS 24.04), and on Sway 1.9 in an automated setup. KDE Plasma and Hyprland offer
+the protocol too, but are untested.
 GNOME does not offer it, so Tucktray cannot run there. X11 sessions are not supported yet.
 
 It also needs:
@@ -43,6 +44,9 @@ It also needs:
 - **The RemoteDesktop portal** (part of xdg-desktop-portal) for pasting. The first
   paste asks you to allow Tucktray to send key presses; the permission is remembered.
   If you decline, items are still copied, and Tucktray asks again after a restart.
+  Sway and Hyprland don't have this portal. There Tucktray pastes with the
+  virtual-keyboard protocol, which those desktops let any app use without asking. Turn
+  off "Paste after choosing an item" in Settings if you don't want that.
 
 **Setting the shortcut.** Wayland does not let apps register a global shortcut. In your
 desktop's keyboard settings, add a custom shortcut that runs `tucktray --toggle`.
@@ -57,7 +61,7 @@ Settings shows the exact command to use, with a Copy button.
 - Wayland does not say which app made a copy, so you can't exclude apps by name. Use
   ignore patterns or pause recording instead.
 - Terminals paste with Ctrl+Shift+V. Tucktray sends that to terminals where the desktop
-  says which app is active, which COSMIC does. It recognises most terminals itself, and
+  says which app is active: COSMIC, Sway and Hyprland. It recognises most terminals itself, and
   you can add others in Settings. Elsewhere it sends Ctrl+V, so for a terminal, choose
   the item with Shift+Enter and paste it yourself.
 - A popup opened from the tray menu only copies the item you choose.
@@ -126,7 +130,7 @@ Some Linux tests use the real desktop, so they only run when asked:
 - `src-tauri/src/settings.rs`: settings and capture filters
 - `src-tauri/src/platform/`: OS layer: `windows.rs`, and `linux.rs` with `linux/`
   (`wayland.rs` clipboard and active app, `keyring.rs` key protection, `paste.rs`
-  portal paste, `terminal.rs` terminal detection, `layer_shell.rs` popup as a layer
+  and `virtual_keyboard.rs` paste, `terminal.rs` terminal detection, `layer_shell.rs` popup as a layer
   surface, `dialogs.rs` error dialog and notifications)
 - `src-tauri/src/lib.rs`, `commands.rs`: tray, shortcut, windows, UI commands
 - `src-tauri/src/updates.rs`: update checks and install

@@ -6,13 +6,17 @@
 //! - the RemoteDesktop portal then sends Ctrl+V as if typed, or
 //!   Ctrl+Shift+V when that window is a terminal (where Ctrl+V is a
 //!   terminal control key, not paste; see `terminal.rs`). The app is known
-//!   where the compositor reports the active window (COSMIC); elsewhere it
-//!   is always Ctrl+V.
+//!   where the compositor reports the active window (COSMIC, Sway,
+//!   Hyprland); elsewhere it is always Ctrl+V.
 //!
 //! The portal asks the user once. The permission is kept with a restore
 //! token in the data folder, so later sessions start without a dialog. One
 //! session stays open while Tucktray runs. If the user declines, Tucktray
 //! does not ask again until it restarts; items are still copied.
+//!
+//! Desktops without that portal (Sway, Hyprland) get the keys through the
+//! virtual-keyboard protocol instead (`virtual_keyboard.rs`). That never
+//! stands in for a portal that exists but said no or failed.
 
 use std::{
     path::{Path, PathBuf},
@@ -110,6 +114,9 @@ pub fn paste() -> Result<()> {
         }
         // No session yet, or it ended (revoked, portal restarted): start one.
         *live = None;
+        if portal_is_missing().await {
+            return super::virtual_keyboard::paste(modifiers.len() > 1);
+        }
         let l = start().await?;
         send_paste(&l, modifiers)
             .await
@@ -119,15 +126,42 @@ pub fn paste() -> Result<()> {
     })
 }
 
+/// Whether the desktop has no RemoteDesktop portal: the portal service
+/// doesn't offer it, or there is no portal service at all. Any other trouble
+/// counts as "there is one", so its error is shown rather than worked around.
+async fn portal_is_missing() -> bool {
+    let version = async {
+        let bus = zbus::Connection::session().await?;
+        let properties = zbus::fdo::PropertiesProxy::builder(&bus)
+            .destination("org.freedesktop.portal.Desktop")?
+            .path("/org/freedesktop/portal/desktop")?
+            .build()
+            .await?;
+        let interface = "org.freedesktop.portal.RemoteDesktop"
+            .try_into()
+            .map_err(zbus::Error::from)?;
+        properties.get(interface, "version").await
+    };
+    version.await.is_err_and(|e| says_missing(&e))
+}
+
+fn says_missing(e: &zbus::fdo::Error) -> bool {
+    use zbus::fdo::Error::*;
+    matches!(
+        e,
+        // No portal service...
+        ServiceUnknown(_) | NameHasNoOwner(_)
+            // ...or one without this interface (GLib answers InvalidArgs).
+            | InvalidArgs(_) | UnknownInterface(_) | UnknownObject(_)
+    )
+}
+
 fn portal_error(e: ashpd::Error) -> Error {
     match e {
         ashpd::Error::Response(ResponseError::Cancelled) => {
             DECLINED.store(true, Ordering::Relaxed);
             Error::Clipboard("pasting was not allowed".into())
         }
-        ashpd::Error::PortalNotFound(_) => Error::Clipboard(
-            "this desktop has no remote-desktop portal, so Tucktray cannot paste".into(),
-        ),
         e => Error::Clipboard(format!("the remote-desktop portal failed: {e}")),
     }
 }
@@ -220,4 +254,36 @@ async fn key_by_code(l: &Live, key: Key, state: KeyState) -> ashpd::Result<()> {
     l.proxy
         .notify_keyboard_keycode(&l.session, key.keycode, state)
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_missing;
+    use zbus::fdo::Error;
+
+    #[test]
+    fn only_an_absent_portal_counts_as_missing() {
+        assert!(says_missing(&Error::ServiceUnknown("".into())));
+        assert!(says_missing(&Error::InvalidArgs(
+            "No such interface".into()
+        )));
+        assert!(!says_missing(&Error::AccessDenied("".into())));
+        assert!(!says_missing(&Error::NoReply("".into())));
+        assert!(!says_missing(&Error::Failed("".into())));
+    }
+
+    /// Types into whatever window has focus. Run it in a nested compositor.
+    #[test]
+    #[ignore = "pastes into the focused window and overwrites the clipboard"]
+    fn live_paste_into_focused_window() {
+        use super::super::wayland;
+        wayland::start_watcher(|_| {}).unwrap();
+        wayland::set_clipboard_text("tucktray live paste\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        println!("active app: {:?}", wayland::active_app());
+        super::set_target_app(wayland::active_app());
+        super::paste().unwrap();
+        // The clipboard is served from this process: stay for the reader.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }

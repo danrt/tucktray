@@ -9,7 +9,8 @@
 //! GNOME offers neither protocol, so the watcher cannot start there.
 //!
 //! Where the compositor reports the active window (COSMIC's toplevel-info
-//! on top of `ext-foreign-toplevel-list`), the same thread also tracks which
+//! on top of `ext-foreign-toplevel-list`, or `wlr-foreign-toplevel-management`
+//! on Sway, Hyprland and other wlroots-style compositors), the same thread also tracks which
 //! app is active, so a paste can use the keys that app expects.
 
 use std::{
@@ -51,6 +52,10 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
     zwlr_data_control_offer_v1::{self as wlr_offer, ZwlrDataControlOfferV1},
     zwlr_data_control_source_v1::{self as wlr_source, ZwlrDataControlSourceV1},
+};
+use wayland_protocols_wlr::foreign_toplevel::v1::client::{
+    zwlr_foreign_toplevel_handle_v1::{self as wlr_handle, ZwlrForeignToplevelHandleV1},
+    zwlr_foreign_toplevel_manager_v1::{self as wlr_list, ZwlrForeignToplevelManagerV1},
 };
 
 use super::cosmic_toplevel::{
@@ -110,8 +115,18 @@ fn is_own_app(app_id: &str) -> bool {
     app_id.eq_ignore_ascii_case("tucktray") || own.is_some_and(|o| app_id.eq_ignore_ascii_case(&o))
 }
 
-/// `zcosmic_toplevel_handle_v1.state` value for the active window.
+/// The state for the active window; the same value in
+/// `zcosmic_toplevel_handle_v1` and `zwlr_foreign_toplevel_handle_v1`.
 const STATE_ACTIVATED: u32 = 2;
+
+/// Whether a window's state list (native-endian u32s) has "activated".
+fn is_activated(states: &[u8]) -> bool {
+    states
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|&c| u32::from_ne_bytes(c) == STATE_ACTIVATED)
+}
 
 /// Whether copies marked private are read at all. When off, their text is
 /// never read into this process.
@@ -405,7 +420,8 @@ struct State {
     /// Windows, only copies made while Tucktray runs are recorded.
     ready: bool,
     device: Option<Device>,
-    /// Open windows by their `ext_foreign_toplevel_handle_v1` id.
+    /// Open windows by the id of their `ext_foreign_toplevel_handle_v1` or
+    /// `zwlr_foreign_toplevel_handle_v1`.
     windows: HashMap<ObjectId, Window>,
     /// Present when the compositor reports window state (COSMIC).
     cosmic_info: Option<ZcosmicToplevelInfoV1>,
@@ -568,16 +584,61 @@ impl Dispatch<ZcosmicToplevelHandleV1, ObjectId> for State {
         _: &QueueHandle<Self>,
     ) {
         if let cosmic_handle::Event::State { state: raw } = event {
-            // An array of native-endian u32 states.
-            let activated = raw
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|&c| u32::from_ne_bytes(c) == STATE_ACTIVATED);
+            let activated = is_activated(&raw);
             if let Some(w) = state.windows.get_mut(window) {
                 w.activated = activated;
             }
             state.on_window_changed(window);
+        }
+    }
+}
+
+impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &ZwlrForeignToplevelManagerV1,
+        event: wlr_list::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wlr_list::Event::Toplevel { toplevel } = event {
+            state.windows.insert(toplevel.id(), Window::default());
+        }
+    }
+
+    event_created_child!(State, ZwlrForeignToplevelManagerV1, [
+        wlr_list::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        handle: &ZwlrForeignToplevelHandleV1,
+        event: wlr_handle::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let id = handle.id();
+        match event {
+            wlr_handle::Event::AppId { app_id } => {
+                if let Some(w) = state.windows.get_mut(&id) {
+                    w.app_id = app_id;
+                }
+            }
+            wlr_handle::Event::State { state: raw } => {
+                if let Some(w) = state.windows.get_mut(&id) {
+                    w.activated = is_activated(&raw);
+                }
+            }
+            wlr_handle::Event::Done => state.on_window_changed(&id),
+            wlr_handle::Event::Closed => {
+                state.windows.remove(&id);
+                handle.destroy();
+            }
+            _ => {}
         }
     }
 }
@@ -705,12 +766,15 @@ impl Session {
             device: Some(manager.get_device(&seat, &qh)),
             ..State::default()
         };
-        // Active-window tracking: only useful with COSMIC's state events
+        // Active-window tracking. On COSMIC it needs COSMIC's state events
         // (version 2 adds get_cosmic_toplevel). Bound first, so it is there
         // when the window list starts arriving.
         state.cosmic_info = globals.bind(&qh, 2..=3, ()).ok();
         if state.cosmic_info.is_some() {
             let list: Option<ExtForeignToplevelListV1> = globals.bind(&qh, 1..=1, ()).ok();
+            TRACKS_ACTIVE_APP.store(list.is_some(), Ordering::Relaxed);
+        } else {
+            let list: Option<ZwlrForeignToplevelManagerV1> = globals.bind(&qh, 1..=3, ()).ok();
             TRACKS_ACTIVE_APP.store(list.is_some(), Ordering::Relaxed);
         }
         // The compositor answers with the current selection; skip it.
