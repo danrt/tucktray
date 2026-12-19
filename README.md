@@ -151,3 +151,8 @@ Secrets on this repo: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY
 up: without them installed copies can never update again), and `RELEASES_TOKEN`
 (a fine-grained token with Contents: read and write on the releases repo; renew it
 before it expires).
+
+## License
+
+[MIT](LICENSE). The COSMIC protocol file in `src-tauri/protocols/` has its own
+permissive license, included at the top of that file.
