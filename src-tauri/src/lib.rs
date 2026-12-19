@@ -178,7 +178,7 @@ pub fn apply_popup_size(app: &AppHandle, show_preview: bool) {
     } else {
         POPUP_NARROW
     };
-    let _ = win.set_size(LogicalSize::new(width, POPUP_HEIGHT));
+    platform::set_popup_size(&win, LogicalSize::new(width, POPUP_HEIGHT));
     if win.is_visible().unwrap_or(false) {
         keep_on_screen(app, &win);
     }

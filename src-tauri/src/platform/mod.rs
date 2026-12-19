@@ -18,6 +18,7 @@
 //!   crash dumps local)
 //! - `prepare_popup(window)`: called once at startup, before the popup is
 //!   first shown (Linux makes it a layer-shell surface when it can)
+//! - `set_popup_size(window, size)`: resizes the popup
 //! - `paste_keys_per_app()` / `set_terminal_apps(apps)`: whether the paste
 //!   keys depend on the target app (Ctrl+Shift+V for terminals, on Linux),
 //!   and the apps the user added to the built-in terminal detection

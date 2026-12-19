@@ -357,6 +357,10 @@ pub fn set_terminal_apps(_apps: &[String]) {}
 /// The popup is an ordinary window on Windows.
 pub fn prepare_popup(_popup: &tauri::WebviewWindow) {}
 
+pub fn set_popup_size(popup: &tauri::WebviewWindow, size: tauri::LogicalSize<f64>) {
+    let _ = popup.set_size(size);
+}
+
 /// A blocking error box, for failures that stop Tucktray from starting.
 pub fn show_fatal_error(message: &str) {
     let text = windows::core::HSTRING::from(format!("Tucktray cannot start.\n\n{message}"));

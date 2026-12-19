@@ -16,6 +16,8 @@ mod wayland;
 pub use dialogs::{notify_error, show_fatal_error};
 pub use wayland::{set_clipboard_text, set_read_private, start_watcher};
 
+use gtk::prelude::WidgetExt;
+
 use super::WindowHandle;
 use crate::{crypto::SecretProtector, error::Result};
 
@@ -85,4 +87,17 @@ pub fn prepare_popup(popup: &tauri::WebviewWindow) {
     if let Ok(window) = popup.gtk_window() {
         layer_shell::make_layer(&window);
     }
+}
+
+/// Also makes the size the window's minimum request. A layer surface takes
+/// its size from what its content asks for, and a web view asks for nothing:
+/// Sway then never shows the popup at all.
+pub fn set_popup_size(popup: &tauri::WebviewWindow, size: tauri::LogicalSize<f64>) {
+    let _ = popup.set_size(size);
+    let window = popup.clone();
+    let _ = popup.run_on_main_thread(move || {
+        if let Ok(window) = window.gtk_window() {
+            window.set_size_request(size.width as i32, size.height as i32);
+        }
+    });
 }
