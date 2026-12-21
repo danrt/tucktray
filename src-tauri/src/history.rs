@@ -3,6 +3,7 @@
 //! Everything is decrypted once at startup and held in RAM, so search never
 //! touches the disk and never needs a plaintext index.
 
+use memchr::memmem::Finder;
 use serde::Serialize;
 
 use crate::{
@@ -13,6 +14,10 @@ use crate::{
 const PREVIEW_CHARS: usize = 240;
 /// When a match is further in than this, the preview starts near the match.
 const PREVIEW_LEAD: usize = 60;
+/// From this many entries, search splits the rows across threads. Below it,
+/// starting threads costs more than they save.
+const PARALLEL_FROM: usize = 10_000;
+const MAX_THREADS: usize = 8;
 
 /// What the popup list shows for one entry.
 #[derive(Debug, Clone, Serialize)]
@@ -173,20 +178,44 @@ impl History {
     /// Pinned matches first, then the rest by recency. Every whitespace-separated
     /// word of `query` must appear (case-insensitive) somewhere in the text.
     pub fn search(&self, query: &str, limit: usize) -> Vec<ItemView> {
+        let threads = if self.rows.len() < PARALLEL_FROM {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS))
+        };
+        self.search_with(query, limit, threads)
+    }
+
+    fn search_with(&self, query: &str, limit: usize, threads: usize) -> Vec<ItemView> {
         let tokens: Vec<String> = query.split_whitespace().map(lower).collect();
+        let finders: Vec<Finder> = tokens.iter().map(|t| Finder::new(t.as_bytes())).collect();
+        let hits: Vec<Hit> = if threads <= 1 || self.rows.is_empty() {
+            scan(&self.rows, 0, &finders, limit)
+        } else {
+            let chunk = self.rows.len().div_ceil(threads);
+            std::thread::scope(|s| {
+                let finders = &finders;
+                let handles: Vec<_> = self
+                    .rows
+                    .chunks(chunk)
+                    .enumerate()
+                    .map(|(i, rows)| s.spawn(move || scan(rows, i * chunk, finders, limit)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().expect("search thread panicked"))
+                    .collect()
+            })
+        };
+        // Previews only for what is returned: building one flattens the whole text.
         let mut pinned = Vec::new();
         let mut rest = Vec::new();
-        for r in &self.rows {
-            if rest.len() >= limit && !r.entry.pinned {
-                continue;
-            }
-            let Some(view) = view_if_match(r, &tokens) else {
-                continue;
-            };
+        for hit in hits {
+            let r = &self.rows[hit.index];
             if r.entry.pinned {
-                pinned.push(view)
-            } else {
-                rest.push(view)
+                pinned.push(view(r, hit.first));
+            } else if rest.len() < limit {
+                rest.push(view(r, hit.first));
             }
         }
         pinned.extend(rest);
@@ -226,13 +255,49 @@ fn collapse(s: &str) -> String {
     out
 }
 
-fn view_if_match(r: &Row, tokens: &[String]) -> Option<ItemView> {
-    // Match against the cached key first; only matches pay for a preview.
-    let mut first: Option<usize> = None;
-    for t in tokens {
-        let byte = r.key.find(t.as_str())?;
-        first = Some(first.map_or(byte, |f| f.min(byte)));
+/// A matching row, by its position in `rows`.
+struct Hit {
+    index: usize,
+    /// Byte offset in the search key of the earliest matching word.
+    first: Option<usize>,
+}
+
+/// The matching rows of a slice in order: every pinned one, and the first
+/// `limit` others. `offset` is the slice's position in the whole history.
+fn scan(rows: &[Row], offset: usize, finders: &[Finder], limit: usize) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut unpinned = 0;
+    for (i, r) in rows.iter().enumerate() {
+        if unpinned >= limit && !r.entry.pinned {
+            continue;
+        }
+        let Some(first) = first_match(&r.key, finders) else {
+            continue;
+        };
+        if !r.entry.pinned {
+            unpinned += 1;
+        }
+        hits.push(Hit {
+            index: offset + i,
+            first,
+        });
     }
+    hits
+}
+
+/// `None` if a word is missing, else where the earliest one starts (also
+/// `None` inside when there are no words). A match of valid UTF-8 starts on a
+/// char boundary, so the offset can be used to slice the key.
+fn first_match(key: &str, finders: &[Finder]) -> Option<Option<usize>> {
+    let mut first: Option<usize> = None;
+    for f in finders {
+        let byte = f.find(key.as_bytes())?;
+        first = Some(first.map_or(byte, |b| b.min(byte)));
+    }
+    Some(first)
+}
+
+fn view(r: &Row, first: Option<usize>) -> ItemView {
     let e = &r.entry;
     let mut start_char = 0;
     if let Some(byte) = first {
@@ -246,7 +311,7 @@ fn view_if_match(r: &Row, tokens: &[String]) -> Option<ItemView> {
     if start_char > 0 {
         preview.insert(0, '…');
     }
-    Some(ItemView {
+    ItemView {
         id: e.id,
         preview,
         pinned: e.pinned,
@@ -255,7 +320,7 @@ fn view_if_match(r: &Row, tokens: &[String]) -> Option<ItemView> {
         last_used_at: e.last_used_at,
         chars: e.text.chars().count(),
         lines: e.text.lines().count().max(1),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -293,6 +358,30 @@ mod tests {
         assert_eq!(ids(&h.search("HELLO", 10)), vec![a, b]);
         assert_eq!(ids(&h.search("hello wor", 10)), vec![a]);
         assert!(h.search("nothing", 10).is_empty());
+    }
+
+    #[test]
+    fn parallel_search_matches_single_threaded() {
+        let mut h = history();
+        for i in 0..200 {
+            let word = if i % 3 == 0 { "fizz" } else { "buzz" };
+            let id = h.capture(&format!("item {i} {word}"), None, i).unwrap();
+            if i % 17 == 0 {
+                h.set_pinned(id, true).unwrap();
+            }
+        }
+        for query in ["", "fizz", "BUZZ", "item 1", "1 fizz", "nothing"] {
+            for limit in [0, 1, 5, 50, 500] {
+                let one = h.search_with(query, limit, 1);
+                for threads in [2, 3, 7, 300] {
+                    let many = h.search_with(query, limit, threads);
+                    assert_eq!(ids(&one), ids(&many), "{query:?} limit {limit} x{threads}");
+                    let previews =
+                        |v: &[ItemView]| v.iter().map(|i| i.preview.clone()).collect::<Vec<_>>();
+                    assert_eq!(previews(&one), previews(&many));
+                }
+            }
+        }
     }
 
     #[test]

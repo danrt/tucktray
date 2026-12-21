@@ -12,8 +12,8 @@ is 1,000.
 
 | ID | Requirement | Target | Measured | Status |
 |----|-------------|--------|----------|--------|
-| R1 | Search, per keystroke, 1k items | ≤ 5 ms | 0.2–1.8 ms | met |
-| R2 | Search, per keystroke, 100k items | ≤ 16 ms (one frame) | 1.1–2.2 ms when matches fill the list; **21 ms** for a rare word, **25 ms** for no match | **not met** |
+| R1 | Search, per keystroke, 1k items | ≤ 5 ms | 0.06–1.7 ms | met |
+| R2 | Search, per keystroke, 100k items | ≤ 16 ms (one frame) | 1.2–2.5 ms when matches fill the list; 6.2 ms for a rare word, 4.3 ms for no match | met |
 | R3 | List on popup open (empty search + JSON for the web view) | ≤ 5 ms | 1.2 ms (1k and 100k) | met |
 | R4 | Copy stored (a new copy into a full history, retention included) | ≤ 50 ms | 2.5 ms (1k), 4.5 ms (100k) | met |
 | R5 | Repeat copy moved to the top | ≤ 50 ms | 0.02 ms (1k), 0.6 ms (100k) | met |
@@ -26,9 +26,18 @@ R1–R7 cover only the backend work, measured by `src-tauri/benches/history.rs`.
 don't include the web view's rendering or the IPC hop. R8 and R9 need the app
 running and are not measured yet.
 
-**R2:** a query that matches few items has to scan every search key. At 100k items
-of about 0.9 KB each that's around 90 MB of text per keystroke. Ways to fix it:
-debounce typing, cap the scan, or search the rows in parallel.
+**R2:** a query that matches few items scans every search key: at 100k items
+that's about 90 MB of text. In 0.3.4 that took 21–25 ms. Two changes since:
+- Matching uses memchr's SIMD `memmem`, which brought no match down to 12 ms and
+  a rare word to 4.7 ms.
+- From 10k items, the scan is split across up to 8 threads, which brought no
+  match down to 4.3 ms. A rare word went from 4.7 to 6.2 ms, because each
+  thread scans its share to the end, where one thread stops once the list is
+  full. Common queries cost about 0.2 ms more.
+
+The threads are kept because they halve the worst case, which is what a slower
+machine would feel. Previews are built only for the items returned, after the
+scan.
 
 **R6:** delete is slower at 1k items than at 100k. This is unexplained and still
 well within the target.
@@ -50,9 +59,9 @@ after 0.3.4: `lib.rs::run` registers the plugin only where
 
 ## Where these were measured
 
-- **Benchmarks (R1–R7):** 2026-12-21, working tree after 0.3.4, rustc 1.100.1,
-  release profile. Intel i9-10885H, 32 GB RAM, NVMe, Pop!_OS 24.04 (Linux 7.2). Each
-  value is criterion's median estimate.
+- **Benchmarks (R1–R7):** 2026-12-21, main after 0.3.4 (R1 and R2 after the
+  search fix), rustc 1.100.1, release profile. Intel i9-10885H, 32 GB RAM, NVMe,
+  Pop!_OS 24.04 (Linux 7.2). Each value is criterion's median estimate.
 - **Live app (S1–S3):** the installed 0.3.4 deb, idle for 14 minutes after start,
   COSMIC on Wayland, same machine.
 - **Sizes (S5):** the v0.3.4 release assets.
