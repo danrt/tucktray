@@ -558,16 +558,19 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        // Must be first: a second launch just opens the existing instance.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+    // Must be first: a second launch just opens the existing instance.
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if args.iter().any(|a| a == TOGGLE_ARG) {
                 toggle_popup(app, true);
             } else {
                 open_settings_window(app);
             }
-        }))
-        .plugin(
+        }));
+    // Only where it works: on Linux it would start an X11 thread that wakes
+    // 20 times a second for nothing.
+    let builder = if platform::app_shortcuts_work() {
+        builder.plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
@@ -576,6 +579,10 @@ pub fn run() {
                 })
                 .build(),
         )
+    } else {
+        builder
+    };
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
