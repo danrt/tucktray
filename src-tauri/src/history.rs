@@ -193,6 +193,8 @@ impl History {
         pinned
     }
 
+    // Public only to the benchmarks, which have no use for `is_empty`.
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.rows.len()
     }

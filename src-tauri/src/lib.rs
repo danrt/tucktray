@@ -7,6 +7,13 @@ mod settings;
 mod store;
 mod updates;
 
+/// The history internals, exposed only to the benchmarks in `benches/`.
+#[cfg(feature = "bench")]
+#[doc(hidden)]
+pub mod bench_api {
+    pub use crate::{crypto::Vault, history::History, store::Store};
+}
+
 use std::{
     path::PathBuf,
     sync::{

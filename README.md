@@ -143,7 +143,9 @@ Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and
    `src-tauri/tauri.conf.json`, and write `docs/releases/vX.Y.Z.md`. Its first
    paragraph is the one-line summary the app shows for the update. Without the file
-   the notes come from the commits (`cliff.toml`).
+   the notes come from the commits (`cliff.toml`). If the release changes the
+   history, the store, the popup or a clipboard watcher, run
+   `cargo bench --features bench` and update [docs/nfr.md](docs/nfr.md).
 2. Push to `main`, wait for CI, then push the tag: `git tag -a vX.Y.Z -m "Tucktray X.Y.Z" && git push origin vX.Y.Z`.
 3. The Release workflow builds signed installers for Windows (MSI, NSIS) and Linux
    (deb, rpm, AppImage) and opens a **draft** release here. Check it, then publish it:

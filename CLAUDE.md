@@ -22,6 +22,7 @@ cargo test <test_name>       # a single test by name
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test -- --ignored live_clipboard_roundtrip   # Linux: real compositor via wl-copy/wl-paste; overwrites the clipboard
+cargo bench --features bench   # history load/search/write benchmarks; results and targets in docs/nfr.md
 ```
 
 CI (`.github/workflows/ci.yml`, on windows-latest and ubuntu-24.04) runs exactly: `npm ci`, `npm run check`, `npm run build`, `cargo fmt --check`, clippy with `-D warnings`, `cargo test --locked`. Keep all of these clean.

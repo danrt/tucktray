@@ -68,6 +68,16 @@ windows = { version = "0.101.0", features = [
 ] }
 
 # See https://tauri.app/concept/size/#cargo-configuration
+[features]
+# Exposes the history internals to `benches/` and nothing else:
+# `cargo bench --features bench`.
+bench = []
+
+[[bench]]
+name = "history"
+harness = false
+required-features = ["bench"]
+
 [profile.release]
 codegen-units = 1
 lto = true
@@ -76,4 +86,5 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 tempfile = "3.27.0"
