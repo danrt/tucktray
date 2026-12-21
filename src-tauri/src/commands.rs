@@ -8,7 +8,7 @@ use crate::{
     AppState, EV_HISTORY_CHANGED, POPUP, apply_autostart, apply_popup_size, apply_shortcut,
     error::{Error, Result},
     history::ItemView,
-    now_ms, open_settings_window, platform,
+    logging, now_ms, open_settings_window, platform,
     settings::{CaptureFilter, Settings},
 };
 
@@ -49,11 +49,16 @@ pub fn activate_item(app: AppHandle, state: State<AppState>, id: i64, paste: boo
     }
     changed(&app);
     let pastes = target.is_some();
+    log::debug!("item {id} copied{}", if pastes { ", pasting" } else { "" });
     if let Some(target) = target {
         std::thread::spawn(move || {
-            if let Err(e) = platform::paste_into(target) {
-                eprintln!("tucktray: paste failed: {e}");
-                platform::notify_error("Tucktray could not paste", &paste_failure(&e));
+            let started = std::time::Instant::now();
+            match platform::paste_into(target) {
+                Ok(()) => log::debug!("pasted in {} ms", started.elapsed().as_millis()),
+                Err(e) => {
+                    log::warn!("paste failed: {e}");
+                    platform::notify_error("Tucktray could not paste", &paste_failure(&e));
+                }
             }
         });
     }
@@ -132,6 +137,7 @@ pub fn save_settings(
     *state.filter.lock().unwrap() = filter;
     platform::set_read_private(new.record_private);
     platform::set_terminal_apps(&new.terminal_apps);
+    log::info!("saved {}", new.summary(false));
     *state.settings.lock().unwrap() = new.clone();
     if new.show_preview != old.show_preview {
         apply_popup_size(&app, new.show_preview);
@@ -171,6 +177,8 @@ pub struct Status {
     platform: &'static str,
     /// True while the first session runs: Settings then greets the user.
     first_run: bool,
+    /// Debug lines are being logged (until Tucktray restarts).
+    detailed_logging: bool,
 }
 
 #[tauri::command]
@@ -189,6 +197,7 @@ pub fn get_status(state: State<AppState>) -> Status {
         paste_keys_per_app: platform::paste_keys_per_app(),
         platform: std::env::consts::OS,
         first_run: state.first_run,
+        detailed_logging: logging::detailed(),
     }
 }
 
@@ -249,4 +258,18 @@ pub async fn check_for_update(app: AppHandle) -> Result<crate::updates::UpdateIn
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<()> {
     crate::updates::install(&app).await
+}
+
+/// Logs debug lines too, until Tucktray restarts.
+#[tauri::command]
+pub fn set_detailed_logging(on: bool) {
+    logging::set_detailed(on);
+}
+
+/// Opens the folder with the log files in the file manager.
+#[tauri::command]
+pub fn open_log_folder() -> Result<()> {
+    let dir = logging::dir()
+        .ok_or_else(|| Error::Invalid("Tucktray could not create its log file".into()))?;
+    platform::open_folder(dir)
 }

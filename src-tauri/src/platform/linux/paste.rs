@@ -100,6 +100,12 @@ pub fn paste() -> Result<()> {
         Some(app) if super::terminal::is_terminal(app) => CTRL_SHIFT_V,
         _ => CTRL_V,
     };
+    let keys = if modifiers.len() > 1 {
+        "Ctrl+Shift+V"
+    } else {
+        "Ctrl+V"
+    };
+    log::debug!("pasting with {keys}");
     thread::sleep(SETTLE);
     // The lock is held across awaits on purpose: pastes run one at a time
     // (two first pastes must not open two dialogs). It is only taken here,
@@ -115,8 +121,10 @@ pub fn paste() -> Result<()> {
         // No session yet, or it ended (revoked, portal restarted): start one.
         *live = None;
         if portal_is_missing().await {
+            log::debug!("no RemoteDesktop portal: pasting with a virtual keyboard");
             return super::virtual_keyboard::paste(modifiers.len() > 1);
         }
+        log::debug!("starting a RemoteDesktop portal session");
         let l = start().await?;
         send_paste(&l, modifiers)
             .await
@@ -196,7 +204,7 @@ async fn start() -> Result<Live> {
     if let (Some(path), Some(new)) = (TOKEN_PATH.get(), selected.restore_token())
         && let Err(e) = crate::write_atomic(path, new.as_bytes())
     {
-        eprintln!("tucktray: cannot save the paste permission: {e}");
+        log::warn!("cannot save the paste permission: {e}");
     }
     if began.elapsed() > DIALOG_SHOWN_AFTER {
         thread::sleep(AFTER_DIALOG);

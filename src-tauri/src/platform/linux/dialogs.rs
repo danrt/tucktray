@@ -48,7 +48,7 @@ pub fn notify_error(summary: &str, body: &str) {
         }
         .await;
         if let Err(e) = sent {
-            eprintln!("tucktray: cannot show a notification: {e}");
+            log::warn!("cannot show a notification: {e}");
         }
     });
 }

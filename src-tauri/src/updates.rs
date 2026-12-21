@@ -167,7 +167,7 @@ pub fn relaunch_if_updated(app: &AppHandle) {
     let started = tauri::process::current_binary(&app.env())
         .and_then(|exe| std::process::Command::new(exe).args(args).spawn());
     if let Err(e) = started {
-        eprintln!("tucktray: could not start the updated version: {e}");
+        log::warn!("could not start the updated version: {e}");
     }
 }
 

@@ -92,6 +92,12 @@ Settings shows the exact command to use, with a Copy button.
   `x-kde-passwordManagerHint` marker, which clipboard managers such as KDE's Klipper
   honour.
 - "Pause recording" in the tray menu stops recording until you resume.
+- Tucktray keeps a log in the `logs` folder next to the history (at most about 2 MB) to
+  help track down problems. It records what happened, such as errors, startup details
+  and settings, but never copied text, search terms or your ignore patterns. "Detailed
+  logging" in settings adds a line for each copy and paste, including app names, until
+  Tucktray restarts. The log stays on your computer; "Open log folder" in settings shows
+  it, so you can attach it to a bug report.
 - Your history never leaves the computer. The only network access is the update check
   against this repository's releases (can be turned off in
   settings); updates are signature-checked before they run. The web UI runs under a

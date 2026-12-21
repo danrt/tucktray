@@ -2,6 +2,7 @@ mod commands;
 mod crypto;
 mod error;
 mod history;
+mod logging;
 mod platform;
 mod settings;
 mod store;
@@ -119,15 +120,23 @@ pub fn now_ms() -> i64 {
 
 fn on_copy(app: &AppHandle, c: platform::Captured) {
     let state = app.state::<AppState>();
+    // Debug lines name the source app but never quote the text.
+    let source = c.source.as_deref().unwrap_or("unknown app");
     if state.paused.load(Ordering::Relaxed) {
+        log::debug!("copy from {source} skipped: recording is paused");
         return;
     }
-    if !state
-        .filter
-        .lock()
-        .unwrap()
-        .allows(&c.text, c.source.as_deref(), c.marked_private)
-    {
+    let rejected =
+        state
+            .filter
+            .lock()
+            .unwrap()
+            .rejects(&c.text, c.source.as_deref(), c.marked_private);
+    if let Some(reason) = rejected {
+        log::debug!(
+            "copy of {} bytes from {source} skipped: {reason}",
+            c.text.len()
+        );
         return;
     }
     let (max_items, max_age) = {
@@ -136,12 +145,18 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
     };
     let now = now_ms();
     let mut history = state.history.lock().unwrap();
-    if let Err(e) = history.capture(&c.text, c.source.as_deref(), now) {
-        eprintln!("tucktray: could not save copy: {e}");
-        return;
+    match history.capture(&c.text, c.source.as_deref(), now) {
+        Ok(id) => log::debug!(
+            "copy of {} bytes from {source} recorded as item {id}",
+            c.text.len()
+        ),
+        Err(e) => {
+            log::error!("could not save copy: {e}");
+            return;
+        }
     }
     if let Err(e) = history.enforce_retention(max_items, max_age, now) {
-        eprintln!("tucktray: retention failed: {e}");
+        log::warn!("retention failed: {e}");
     }
     drop(history);
     let _ = app.emit(EV_HISTORY_CHANGED, ());
@@ -163,6 +178,14 @@ pub fn toggle_popup(app: &AppHandle, remember_foreground: bool) {
     };
     *app.state::<AppState>().prev_window.lock().unwrap() = target;
 
+    log::debug!(
+        "opening the popup ({})",
+        if target.is_some() {
+            "paste target found"
+        } else {
+            "no paste target"
+        }
+    );
     place_popup(app, &win);
     let _ = win.show();
     let _ = win.set_focus();
@@ -320,7 +343,7 @@ pub fn open_settings_window(app: &AppHandle) {
                 .min_inner_size(480.0, 480.0)
                 .center();
         if let Err(e) = platform::prepare_webview(builder).build() {
-            eprintln!("tucktray: cannot open settings: {e}");
+            log::warn!("cannot open settings: {e}");
         }
     });
 }
@@ -413,7 +436,7 @@ fn move_from_roaming(roaming: &std::path::Path, local: &std::path::Path) {
         return;
     }
     if let Err(e) = std::fs::create_dir_all(local) {
-        eprintln!("tucktray: cannot create the data folder: {e}");
+        log::warn!("cannot create the data folder: {e}");
         return;
     }
     for name in DATA_FILES {
@@ -421,7 +444,7 @@ fn move_from_roaming(roaming: &std::path::Path, local: &std::path::Path) {
         if from.exists()
             && let Err(e) = std::fs::rename(&from, local.join(name))
         {
-            eprintln!("tucktray: cannot move {name} out of the roaming folder: {e}");
+            log::warn!("cannot move {name} out of the roaming folder: {e}");
         }
     }
     let _ = std::fs::remove_dir(roaming); // only succeeds if now empty
@@ -431,7 +454,7 @@ fn move_from_roaming(roaming: &std::path::Path, local: &std::path::Path) {
 /// release builds turn into a silent abort: show it, then quit.
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = try_setup(app) {
-        eprintln!("tucktray: cannot start: {e}");
+        log::error!("cannot start: {e}");
         platform::show_fatal_error(&e.to_string());
         std::process::exit(1);
     }
@@ -454,6 +477,19 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         }
     };
     std::fs::create_dir_all(&dir)?;
+    logging::open(&dir);
+    log::info!(
+        "Tucktray {} starting on {} ({}), web view {}{}",
+        app.package_info().version,
+        platform::os_version(),
+        std::env::consts::ARCH,
+        tauri::webview_version().unwrap_or_else(|_| "unknown".into()),
+        if std::env::var_os("TUCKTRAY_DATA_DIR").is_some() {
+            ", custom data folder"
+        } else {
+            ""
+        }
+    );
     // Owner-only, whatever the umask: the files are encrypted, but nobody
     // else should be able to read, swap or delete them.
     #[cfg(unix)]
@@ -478,6 +514,7 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
     if first_run {
         settings.save(&settings_path)?;
     }
+    log::info!("{} items; {}", history.len(), settings.summary(first_run));
     let shortcut = settings.shortcut.clone();
     let start_at_login = settings.start_at_login;
     let show_preview = settings.show_preview;
@@ -518,12 +555,13 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         Ok(())
     };
     if let Err(e) = &shortcut_ok {
-        eprintln!("tucktray: {e}");
+        log::warn!("{e}");
     }
     let _ = apply_autostart(&handle, start_at_login);
 
     let watcher_app = handle.clone();
     platform::start_watcher(move |c| on_copy(&watcher_app, c))?;
+    log::info!("watching the clipboard");
 
     if let Some(popup) = app.get_webview_window(POPUP) {
         platform::prepare_popup(&popup);
@@ -558,6 +596,7 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    logging::init();
     // Must be first: a second launch just opens the existing instance.
     let builder =
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -608,6 +647,8 @@ pub fn run() {
             commands::install_update,
             commands::open_settings,
             commands::copy_text,
+            commands::set_detailed_logging,
+            commands::open_log_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tucktray")
@@ -616,7 +657,10 @@ pub fn run() {
             RunEvent::ExitRequested {
                 api, code: None, ..
             } => api.prevent_exit(),
-            RunEvent::Exit => updates::relaunch_if_updated(app),
+            RunEvent::Exit => {
+                log::info!("quitting");
+                updates::relaunch_if_updated(app);
+            }
             _ => {}
         });
 }

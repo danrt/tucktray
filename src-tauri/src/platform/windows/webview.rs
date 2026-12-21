@@ -41,7 +41,7 @@ pub fn prepare_webview<'a>(
         cell.get_or_init(|| match create() {
             Ok(env) => Some(env),
             Err(e) => {
-                eprintln!("tucktray: cannot create the WebView2 environment: {e}");
+                log::warn!("cannot create the WebView2 environment: {e}");
                 None
             }
         })

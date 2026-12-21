@@ -24,6 +24,8 @@
 //!   and the apps the user added to the built-in terminal detection
 //! - `show_fatal_error(msg)` / `notify_error(summary, body)`: messages for
 //!   when no Tucktray window is open (startup failure, failed paste)
+//! - `os_version()` / `open_folder(dir)`: the OS and desktop for the log,
+//!   and showing the log folder in the file manager
 //! - `app_shortcuts_work()`: whether an app can register a global shortcut;
 //!   if not, the user binds `tucktray --toggle` in the desktop's settings
 //!

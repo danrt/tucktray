@@ -174,7 +174,7 @@ pub fn start_watcher(on_copy: impl Fn(Captured) + Send + Sync + 'static) -> Resu
                 }
             };
             if let Err(e) = session.run(&commands, &wake, &on_copy) {
-                eprintln!("tucktray: the clipboard watcher stopped: {e}");
+                log::error!("the clipboard watcher stopped: {e}");
             }
         })?;
     ready_rx
@@ -479,7 +479,7 @@ impl State {
         if let Some(device) = self.device.take() {
             device.destroy();
         }
-        eprintln!("tucktray: the clipboard device went away (seat removed)");
+        log::warn!("the clipboard device went away (seat removed)");
     }
 }
 

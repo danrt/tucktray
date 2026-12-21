@@ -91,7 +91,13 @@ impl Settings {
     pub fn load(path: &Path) -> Settings {
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                eprintln!("tucktray: settings file is invalid ({e}); using defaults");
+                // Only where: serde's message can quote the file's values.
+                log::warn!(
+                    "settings file is invalid ({:?} error at line {}, column {}); using defaults",
+                    e.classify(),
+                    e.line(),
+                    e.column()
+                );
                 Settings::default()
             }),
             Err(_) => Settings::default(),
@@ -104,6 +110,31 @@ impl Settings {
         }
         let json = serde_json::to_vec_pretty(self).map_err(|e| Error::Invalid(e.to_string()))?;
         crate::write_atomic(path, &json)
+    }
+
+    /// The settings for the log: switches and numbers only. Lists that
+    /// could reveal what the user copies (patterns) or uses (apps) appear
+    /// as counts.
+    pub fn summary(&self, first_run: bool) -> String {
+        format!(
+            "settings{}: shortcut {}, paste {}, record private {}, popup at {:?}, \
+             full text {}, keep {} items / {} days / {} KB, {} ignored apps, \
+             {} patterns, {} terminal apps, start at login {}, auto-update {}",
+            if first_run { " (first run)" } else { "" },
+            self.shortcut,
+            self.paste_on_select,
+            self.record_private,
+            self.popup_position,
+            self.show_preview,
+            self.max_items,
+            self.max_age_days,
+            self.max_text_kb,
+            self.ignore_apps.len(),
+            self.ignore_patterns.len(),
+            self.terminal_apps.len(),
+            self.start_at_login,
+            self.auto_update,
+        )
     }
 
     /// Checks values and trims list entries. Returns the cleaned settings.
@@ -167,19 +198,36 @@ impl CaptureFilter {
 
     /// Whether a copy should be recorded. `marked_private` is the copying
     /// app's own "don't keep this" flag.
+    #[cfg(test)]
     pub fn allows(&self, text: &str, source: Option<&str>, marked_private: bool) -> bool {
+        self.rejects(text, source, marked_private).is_none()
+    }
+
+    /// Why a copy is not recorded, or `None` if it is.
+    pub fn rejects(
+        &self,
+        text: &str,
+        source: Option<&str>,
+        marked_private: bool,
+    ) -> Option<&'static str> {
         if marked_private && !self.record_private {
-            return false;
+            return Some("marked private by the app");
         }
-        if text.trim().is_empty() || text.len() > self.max_bytes {
-            return false;
+        if text.trim().is_empty() {
+            return Some("only whitespace");
+        }
+        if text.len() > self.max_bytes {
+            return Some("larger than the size limit");
         }
         if let Some(src) = source
             && self.apps.contains(&src.to_lowercase())
         {
-            return false;
+            return Some("from an ignored app");
         }
-        !self.patterns.iter().any(|r| r.is_match(text))
+        self.patterns
+            .iter()
+            .any(|r| r.is_match(text))
+            .then_some("matches a never-record pattern")
     }
 }
 

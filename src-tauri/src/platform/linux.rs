@@ -65,7 +65,9 @@ pub fn init(data_dir: &std::path::Path) {
 /// Called as the popup opens, so this is also where the active app (when the
 /// compositor reports it) is noted for the paste to pick its keys.
 pub fn foreground_window() -> Option<WindowHandle> {
-    paste::set_target_app(wayland::active_app());
+    let app = wayland::active_app();
+    log::debug!("active app: {}", app.as_deref().unwrap_or("unknown"));
+    paste::set_target_app(app);
     Some(WindowHandle(0))
 }
 
@@ -100,4 +102,31 @@ pub fn set_popup_size(popup: &tauri::WebviewWindow, size: tauri::LogicalSize<f64
             window.set_size_request(size.width as i32, size.height as i32);
         }
     });
+}
+
+/// For the log, e.g. `Fedora Linux 43, COSMIC, wayland`.
+pub fn os_version() -> String {
+    let os = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|release| {
+            release.lines().find_map(|l| {
+                l.strip_prefix("PRETTY_NAME=")
+                    .map(|v| v.trim_matches('"').to_string())
+            })
+        })
+        .unwrap_or_else(|| "Linux".into());
+    let var = |name| std::env::var(name).unwrap_or_else(|_| "unknown".into());
+    format!(
+        "{os}, {}, {}",
+        var("XDG_CURRENT_DESKTOP"),
+        var("XDG_SESSION_TYPE")
+    )
+}
+
+/// Shows a folder in the file manager.
+pub fn open_folder(dir: &std::path::Path) -> Result<()> {
+    let mut child = std::process::Command::new("xdg-open").arg(dir).spawn()?;
+    // Reap it, so it doesn't linger as a zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }

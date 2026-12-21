@@ -31,6 +31,7 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::CF_UNICODETEXT,
+            Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW},
             Threading::{
                 GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
                 PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -505,6 +506,68 @@ pub fn paste_into(target: WindowHandle) -> Result<()> {
             return Err(Error::Clipboard("the paste keystroke was blocked".into()));
         }
     }
+    Ok(())
+}
+
+/// Reads a string or number under the Windows version key.
+fn version_value(name: PCWSTR, dword: bool) -> Option<String> {
+    let key = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    unsafe {
+        if dword {
+            let mut value = 0u32;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key,
+                name,
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&mut value as *mut u32).cast()),
+                Some(&mut size),
+            )
+            .ok()
+            .ok()?;
+            Some(value.to_string())
+        } else {
+            let mut buf = [0u16; 64];
+            let mut size = std::mem::size_of_val(&buf) as u32;
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key,
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+            .ok()
+            .ok()?;
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(String::from_utf16_lossy(&buf[..len]))
+        }
+    }
+}
+
+/// For the log, e.g. `Windows build 26100.2605 (24H2)`.
+pub fn os_version() -> String {
+    let build = version_value(w!("CurrentBuild"), false).unwrap_or_else(|| "?".into());
+    let mut out = format!("Windows build {build}");
+    if let Some(ubr) = version_value(w!("UBR"), true) {
+        out += &format!(".{ubr}");
+    }
+    if let Some(release) = version_value(w!("DisplayVersion"), false) {
+        out += &format!(" ({release})");
+    }
+    out
+}
+
+/// Shows a folder in File Explorer.
+pub fn open_folder(dir: &std::path::Path) -> Result<()> {
+    // By full path, so a stray explorer.exe elsewhere on PATH isn't run.
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|root| std::path::PathBuf::from(root).join("explorer.exe"))
+        .unwrap_or_else(|| "explorer.exe".into());
+    std::process::Command::new(explorer).arg(dir).spawn()?;
     Ok(())
 }
 

@@ -54,6 +54,8 @@ export interface Status {
   platform: "windows" | "linux";
   /** True during the first session after install: Settings shows a welcome. */
   firstRun: boolean;
+  /** Debug lines are being logged, until Tucktray restarts. */
+  detailedLogging: boolean;
 }
 
 export const api = {
@@ -76,6 +78,8 @@ export const api = {
   updateStatus: () => invoke<UpdateInfo>("update_status"),
   checkForUpdate: () => invoke<UpdateInfo>("check_for_update"),
   installUpdate: () => invoke<void>("install_update"),
+  setDetailedLogging: (on: boolean) => invoke<void>("set_detailed_logging", { on }),
+  openLogFolder: () => invoke<void>("open_log_folder"),
 };
 
 /** Turns any thrown value from `invoke` into a readable message. */

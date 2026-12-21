@@ -76,6 +76,23 @@
     }
   }
 
+  async function setDetailedLogging(on: boolean) {
+    try {
+      await api.setDetailedLogging(on);
+      if (status) status.detailedLogging = on;
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+  }
+
+  async function openLogFolder() {
+    try {
+      await api.openLogFolder();
+    } catch (e) {
+      notice = { kind: "error", text: message(e) };
+    }
+  }
+
   async function save() {
     if (!current) return;
     try {
@@ -302,6 +319,23 @@
         </div>
       {/if}
     </section>
+
+    {#if status}
+      <section>
+        <h2>Troubleshooting</h2>
+        <label class="field">
+          <div>
+            <span class="label">Detailed logging</span>
+            <p class="help">Also logs each copy, paste and popup step, to track down a problem. The log never contains copied text. Turns off when Tucktray restarts.</p>
+          </div>
+          <input type="checkbox" class="switch" checked={status.detailedLogging} onchange={(e) => setDetailedLogging(e.currentTarget.checked)} />
+        </label>
+        <div class="field">
+          <p class="help">Tucktray keeps a log on this computer. If you report a problem, you can attach it.</p>
+          <button onclick={openLogFolder}>Open log folder</button>
+        </div>
+      </section>
+    {/if}
 
     <section>
       <h2>Clear history</h2>
