@@ -25,6 +25,9 @@ use crate::{
 };
 
 pub const EV_UPDATE_STATUS: &str = "update-status";
+/// Opens Settings at startup; the new version gets it after an update
+/// installed from there.
+pub const SETTINGS_ARG: &str = "--settings";
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -34,6 +37,9 @@ pub struct UpdateState {
     checking: AtomicBool,
     installing: AtomicBool,
     error: Mutex<Option<String>>,
+    /// Arguments for the new version, once an update is installed: the exit
+    /// handler starts it with these (see `relaunch_if_updated`).
+    relaunch_args: Mutex<Option<Vec<&'static str>>>,
     last_checked: Mutex<Option<i64>>,
     /// The tray's update item; its text says whether an update is waiting.
     pub tray_item: Mutex<Option<MenuItem<tauri::Wry>>>,
@@ -106,7 +112,9 @@ pub async fn check(app: &AppHandle) -> Result<UpdateInfo> {
 }
 
 /// Downloads, verifies and starts the installer of the waiting update. On
-/// Windows the installer closes Tucktray and starts the new version.
+/// Windows the installer closes Tucktray and starts the new version. On Linux
+/// the package is installed while Tucktray runs, so it then quits and starts
+/// the new version itself.
 pub async fn install(app: &AppHandle) -> Result<()> {
     let s = app.state::<UpdateState>();
     let Some(update) = s.pending.lock().unwrap().take() else {
@@ -120,7 +128,17 @@ pub async fn install(app: &AppHandle) -> Result<()> {
     }
     publish(app);
     let result = update.download_and_install(|_, _| {}, || {}).await;
-    // Only reached if the installer could not be started.
+    if result.is_ok() {
+        // Reopen Settings if the update was installed from there.
+        let args = if app.get_webview_window(crate::SETTINGS).is_some() {
+            vec!["--background", SETTINGS_ARG]
+        } else {
+            vec!["--background"]
+        };
+        *s.relaunch_args.lock().unwrap() = Some(args);
+        app.exit(0);
+        return Ok(());
+    }
     s.installing.store(false, Ordering::Relaxed);
     if let Err(e) = result {
         let msg = format!("Could not install the update: {e}");
@@ -130,6 +148,27 @@ pub async fn install(app: &AppHandle) -> Result<()> {
         return Err(Error::Update(msg));
     }
     Ok(())
+}
+
+/// Called on `RunEvent::Exit`: after an installed update, starts the new
+/// version. The single-instance lock is released first, or the new process
+/// would find this one still running and quit.
+pub fn relaunch_if_updated(app: &AppHandle) {
+    let Some(args) = app
+        .state::<UpdateState>()
+        .relaunch_args
+        .lock()
+        .unwrap()
+        .take()
+    else {
+        return;
+    };
+    tauri_plugin_single_instance::destroy(app);
+    let started = tauri::process::current_binary(&app.env())
+        .and_then(|exe| std::process::Command::new(exe).args(args).spawn());
+    if let Err(e) = started {
+        eprintln!("tucktray: could not start the updated version: {e}");
+    }
 }
 
 /// The tray item: install a waiting update, or check for one and show the

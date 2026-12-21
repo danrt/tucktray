@@ -535,10 +535,12 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         });
     }
 
-    // Show settings on first run (so the shortcut is discoverable) or when
-    // the shortcut could not be registered; stay in the tray otherwise.
+    // Show settings on first run (so the shortcut is discoverable), when the
+    // shortcut could not be registered, or when asked to (after an update
+    // installed from Settings); stay in the tray otherwise.
     let background = std::env::args().any(|a| a == "--background");
-    if (first_run || shortcut_ok.is_err()) && !background {
+    let asked = std::env::args().any(|a| a == updates::SETTINGS_ARG);
+    if asked || ((first_run || shortcut_ok.is_err()) && !background) {
         open_settings_window(&handle);
     } else if std::env::args().any(|a| a == TOGGLE_ARG) {
         // `tucktray --toggle` bound to a key while Tucktray wasn't running.
@@ -595,14 +597,13 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tucktray")
-        .run(|_app, event| {
+        .run(|app, event| match event {
             // Closing the settings window must not quit the tray app.
-            if let RunEvent::ExitRequested {
+            RunEvent::ExitRequested {
                 api, code: None, ..
-            } = event
-            {
-                api.prevent_exit();
-            }
+            } => api.prevent_exit(),
+            RunEvent::Exit => updates::relaunch_if_updated(app),
+            _ => {}
         });
 }
 
