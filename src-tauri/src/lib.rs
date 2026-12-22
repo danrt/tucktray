@@ -85,6 +85,70 @@ pub struct AppState {
     pub popup_pos_path: PathBuf,
     /// No settings file existed when this session started.
     pub first_run: bool,
+    /// The thread that deletes private items when their time is up.
+    pub expiry_thread: Mutex<Option<std::thread::Thread>>,
+}
+
+/// Deletes private items whose time is up. Returns when the next one is due
+/// (Unix ms), if any.
+pub fn expire_private(app: &AppHandle) -> Option<i64> {
+    let state = app.state::<AppState>();
+    let minutes = state.settings.lock().unwrap().private_keep_minutes;
+    if minutes == 0 {
+        return None;
+    }
+    let keep = i64::from(minutes) * 60_000;
+    let mut history = state.history.lock().unwrap();
+    let removed = history.expire_private(keep, now_ms());
+    let next = history.next_private_expiry(keep);
+    drop(history);
+    match removed {
+        Ok(0) => {}
+        Ok(n) => {
+            log::debug!("deleted {n} expired private items");
+            let _ = app.emit(EV_HISTORY_CHANGED, ());
+        }
+        Err(e) => log::warn!("could not delete expired private items: {e}"),
+    }
+    next
+}
+
+/// Longest wait between checks, so a missed wake-up (sleep, a clock change)
+/// costs at most this long.
+const EXPIRY_MAX_WAIT_MS: i64 = 60_000;
+
+fn start_private_expiry(app: &AppHandle) -> std::io::Result<()> {
+    let worker = app.clone();
+    let handle = std::thread::Builder::new()
+        .name("private-expiry".into())
+        .spawn(move || {
+            loop {
+                match expire_private(&worker) {
+                    Some(due) => {
+                        let wait = (due - now_ms()).clamp(200, EXPIRY_MAX_WAIT_MS);
+                        std::thread::park_timeout(std::time::Duration::from_millis(wait as u64));
+                    }
+                    // Nothing to expire: sleep until a private copy or a
+                    // settings change wakes it.
+                    None => std::thread::park(),
+                }
+            }
+        })?;
+    *app.state::<AppState>().expiry_thread.lock().unwrap() = Some(handle.thread().clone());
+    Ok(())
+}
+
+/// Makes the expiry thread look again (new private item, changed settings).
+pub fn wake_private_expiry(app: &AppHandle) {
+    if let Some(t) = app
+        .state::<AppState>()
+        .expiry_thread
+        .lock()
+        .unwrap()
+        .as_ref()
+    {
+        t.unpark();
+    }
 }
 
 pub fn set_paused(app: &AppHandle, paused: bool) {
@@ -145,10 +209,11 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
     };
     let now = now_ms();
     let mut history = state.history.lock().unwrap();
-    match history.capture(&c.text, c.source.as_deref(), now) {
+    match history.capture(&c.text, c.source.as_deref(), c.marked_private, now) {
         Ok(id) => log::debug!(
-            "copy of {} bytes from {source} recorded as item {id}",
-            c.text.len()
+            "copy of {} bytes from {source} recorded as item {id}{}",
+            c.text.len(),
+            if c.marked_private { " (private)" } else { "" }
         ),
         Err(e) => {
             log::error!("could not save copy: {e}");
@@ -159,6 +224,9 @@ fn on_copy(app: &AppHandle, c: platform::Captured) {
         log::warn!("retention failed: {e}");
     }
     drop(history);
+    if c.marked_private {
+        wake_private_expiry(app);
+    }
     let _ = app.emit(EV_HISTORY_CHANGED, ());
 }
 
@@ -177,6 +245,8 @@ pub fn toggle_popup(app: &AppHandle, remember_foreground: bool) {
         None
     };
     *app.state::<AppState>().prev_window.lock().unwrap() = target;
+    // The thread may wake up to a minute late; never show an expired item.
+    expire_private(app);
 
     log::debug!(
         "opening the popup ({})",
@@ -529,7 +599,9 @@ fn try_setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error
         last_popup_pos: Mutex::new(load_popup_position(&dir.join("popup-position.json"))),
         popup_pos_path: dir.join("popup-position.json"),
         first_run,
+        expiry_thread: Mutex::new(None),
     });
+    start_private_expiry(&handle)?;
 
     // The popup is declared in tauri.conf.json with `create: false` so that
     // it can get the platform's webview setup first.

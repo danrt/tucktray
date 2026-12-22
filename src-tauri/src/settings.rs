@@ -26,6 +26,9 @@ pub struct Settings {
     pub ignore_patterns: Vec<String>,
     /// Also record copies that apps (e.g. password managers) mark as private.
     pub record_private: bool,
+    /// Minutes a private copy is kept after it was last copied or used,
+    /// unless pinned; 0 keeps it like any other item.
+    pub private_keep_minutes: u32,
     pub start_at_login: bool,
     /// Where the popup opens.
     pub popup_position: PopupPosition,
@@ -78,6 +81,7 @@ impl Default for Settings {
             ignore_apps: default_ignore_apps(),
             ignore_patterns: Vec::new(),
             record_private: false,
+            private_keep_minutes: 15,
             start_at_login: false,
             show_preview: true,
             auto_update: true,
@@ -117,13 +121,14 @@ impl Settings {
     /// as counts.
     pub fn summary(&self, first_run: bool) -> String {
         format!(
-            "settings{}: shortcut {}, paste {}, record private {}, popup at {:?}, \
+            "settings{}: shortcut {}, paste {}, record private {} (kept {} min), popup at {:?}, \
              full text {}, keep {} items / {} days / {} KB, {} ignored apps, \
              {} patterns, {} terminal apps, start at login {}, auto-update {}",
             if first_run { " (first run)" } else { "" },
             self.shortcut,
             self.paste_on_select,
             self.record_private,
+            self.private_keep_minutes,
             self.popup_position,
             self.show_preview,
             self.max_items,
@@ -151,6 +156,11 @@ impl Settings {
         if self.max_age_days > 3650 {
             return Err(Error::Invalid(
                 "days to keep must be between 0 and 3650".into(),
+            ));
+        }
+        if self.private_keep_minutes > 10_080 {
+            return Err(Error::Invalid(
+                "private items can be kept for at most a week".into(),
             ));
         }
         if !(1..=10_240).contains(&self.max_text_kb) {

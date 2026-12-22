@@ -2,8 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface Item {
   id: number;
+  /** Empty for private items, which are shown masked. */
   preview: string;
   pinned: boolean;
+  /** Marked private by the app that copied it (usually a password). */
+  private: boolean;
   source: string | null;
   createdAt: number;
   lastUsedAt: number;
@@ -20,6 +23,8 @@ export interface Settings {
   ignoreApps: string[];
   ignorePatterns: string[];
   recordPrivate: boolean;
+  /** Minutes an unpinned private item is kept after its last use; 0 = like any item. */
+  privateKeepMinutes: number;
   startAtLogin: boolean;
   popupPosition: "cursor" | "last";
   showPreview: boolean;
@@ -56,6 +61,7 @@ export interface Status {
   firstRun: boolean;
   /** Debug lines are being logged, until Tucktray restarts. */
   detailedLogging: boolean;
+  privateKeepMinutes: number;
 }
 
 export const api = {
@@ -90,6 +96,17 @@ export function message(e: unknown): string {
 /** "notepad.exe" → "notepad" */
 export function appName(source: string | null): string | null {
   return source ? source.replace(/\.exe$/i, "") : null;
+}
+
+/** When an unpinned private item will be deleted, e.g. "in 4 min"; null if it is kept. */
+export function expiresIn(item: Item, keepMinutes: number, now = Date.now()): string | null {
+  if (!item.private || item.pinned || keepMinutes <= 0) return null;
+  const left = item.lastUsedAt + keepMinutes * 60_000 - now;
+  if (left < 60_000) return "in under a minute";
+  const m = Math.ceil(left / 60_000);
+  if (m < 60) return `in ${m} min`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `in ${h} h` : `in ${Math.round(h / 24)} days`;
 }
 
 export function relativeTime(ms: number, now = Date.now()): string {

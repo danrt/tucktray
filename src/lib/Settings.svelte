@@ -269,6 +269,24 @@
         </div>
         <input type="checkbox" class="switch" bind:checked={form.recordPrivate} />
       </label>
+      {#if form.recordPrivate}
+        <label class="field">
+          <div>
+            <span class="label">Delete private copies after</span>
+            <p class="help">Counted from the last time you copied or used one. Pinned items are kept. In the list they stay hidden until you show them.</p>
+          </div>
+          <select bind:value={form.privateKeepMinutes}>
+            <option value={1}>1 minute</option>
+            <option value={5}>5 minutes</option>
+            <option value={15}>15 minutes</option>
+            <option value={60}>1 hour</option>
+            <option value={480}>8 hours</option>
+            <option value={1440}>1 day</option>
+            <option value={10080}>1 week</option>
+            <option value={0}>Keep like other items</option>
+          </select>
+        </label>
+      {/if}
       {#if status?.knowsCopySource === false}
         <p class="stack help">This desktop doesn't tell apps which program made a copy, so copies can't be skipped by app. To keep something out, add a pattern below or pause recording from the tray menu.</p>
       {:else}
@@ -439,6 +457,14 @@
     border-radius: 5px;
     background: var(--bg);
     text-align: right;
+  }
+  select {
+    padding: 4px 8px;
+    border: 1px solid var(--faint);
+    border-radius: 5px;
+    background: var(--bg);
+    color: inherit;
+    font: inherit;
   }
   textarea {
     margin-top: 4px;

@@ -104,7 +104,7 @@ fn fixture(n: usize) -> tempfile::TempDir {
     let mut rng = Rng(0xc0ffee ^ n as u64);
     for i in 0..n {
         history
-            .capture(&entry(i, &mut rng, &vocab), None, i as i64)
+            .capture(&entry(i, &mut rng, &vocab), None, false, i as i64)
             .unwrap();
     }
     dir
@@ -156,18 +156,18 @@ fn bench_history(c: &mut Criterion) {
         write.bench_function("capture_new", |b| {
             b.iter(|| {
                 let now = next.load(Ordering::Relaxed) as i64;
-                history.capture(&fresh(), None, now).unwrap();
+                history.capture(&fresh(), None, false, now).unwrap();
                 history.enforce_retention(n, 0, now).unwrap();
             })
         });
         // Copying something already in the history moves it to the top.
         let repeat = fresh();
-        history.capture(&repeat, None, 0).unwrap();
+        history.capture(&repeat, None, false, 0).unwrap();
         write.bench_function("capture_repeat", |b| {
-            b.iter(|| history.capture(&repeat, None, 1).unwrap())
+            b.iter(|| history.capture(&repeat, None, false, 1).unwrap())
         });
         write.bench_function("edit", |b| {
-            let id = history.capture(&fresh(), None, 1).unwrap();
+            let id = history.capture(&fresh(), None, false, 1).unwrap();
             b.iter(|| history.update_text(id, &fresh()).unwrap())
         });
         // Only the delete is timed, not the capture that makes something to delete.
@@ -175,7 +175,7 @@ fn bench_history(c: &mut Criterion) {
             b.iter_custom(|iters| {
                 let mut timed = Duration::ZERO;
                 for _ in 0..iters {
-                    let id = history.capture(&fresh(), None, 1).unwrap();
+                    let id = history.capture(&fresh(), None, false, 1).unwrap();
                     let start = Instant::now();
                     history.delete(id).unwrap();
                     timed += start.elapsed();

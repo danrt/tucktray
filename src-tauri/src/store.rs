@@ -19,6 +19,9 @@ pub struct Entry {
     pub text: String,
     pub source: Option<String>,
     pub pinned: bool,
+    /// The copying app marked it private (a password, usually). Kept inside
+    /// the sealed payload, so the database doesn't show which rows are.
+    pub private: bool,
     /// Unix milliseconds.
     pub created_at: i64,
     /// Unix milliseconds; recency order is by this field.
@@ -30,6 +33,9 @@ pub struct Entry {
 struct Payload {
     text: String,
     source: Option<String>,
+    /// Absent in rows written before 0.3.6.
+    #[serde(default)]
+    private: bool,
 }
 
 pub struct Store {
@@ -72,10 +78,11 @@ impl Store {
         Ok(Self { conn, vault })
     }
 
-    fn seal(&self, text: &str, source: Option<&str>) -> Result<Vec<u8>> {
+    fn seal(&self, text: &str, source: Option<&str>, private: bool) -> Result<Vec<u8>> {
         let json = serde_json::to_vec(&Payload {
             text: text.to_owned(),
             source: source.map(str::to_owned),
+            private,
         })
         .map_err(|e| Error::Invalid(e.to_string()))?;
         self.vault.seal(&json)
@@ -110,6 +117,7 @@ impl Store {
                     text: p.text,
                     source: p.source,
                     pinned,
+                    private: p.private,
                     created_at,
                     last_used_at,
                 }),
@@ -131,9 +139,9 @@ impl Store {
             .optional()?)
     }
 
-    pub fn insert(&self, text: &str, source: Option<&str>, now: i64) -> Result<i64> {
+    pub fn insert(&self, text: &str, source: Option<&str>, private: bool, now: i64) -> Result<i64> {
         let fp = self.vault.fingerprint(text);
-        let payload = self.seal(text, source)?;
+        let payload = self.seal(text, source, private)?;
         self.conn.execute(
             "INSERT INTO entries (fingerprint, payload, pinned, created_at, last_used_at)
              VALUES (?1, ?2, 0, ?3, ?3)",
@@ -162,9 +170,16 @@ impl Store {
         )
     }
 
-    pub fn update_text(&self, id: i64, text: &str, source: Option<&str>) -> Result<()> {
+    /// Rewrites an entry's sealed part: its text, source and private flag.
+    pub fn update_text(
+        &self,
+        id: i64,
+        text: &str,
+        source: Option<&str>,
+        private: bool,
+    ) -> Result<()> {
         let fp = self.vault.fingerprint(text);
-        let payload = self.seal(text, source)?;
+        let payload = self.seal(text, source, private)?;
         self.expect_one(
             id,
             self.conn.execute(
@@ -236,7 +251,9 @@ mod tests {
     #[test]
     fn insert_load_and_find() {
         let s = Store::open_in_memory(vault()).unwrap();
-        let id = s.insert("secret text", Some("notepad.exe"), 10).unwrap();
+        let id = s
+            .insert("secret text", Some("notepad.exe"), false, 10)
+            .unwrap();
         assert_eq!(s.find_by_text("secret text").unwrap(), Some(id));
         assert_eq!(s.find_by_text("other").unwrap(), None);
         let all = s.load_all().unwrap();
@@ -251,7 +268,8 @@ mod tests {
         let path = dir.path().join("h.db");
         {
             let s = Store::open(&path, vault()).unwrap();
-            s.insert("hunter2-very-unique-marker", None, 1).unwrap();
+            s.insert("hunter2-very-unique-marker", None, false, 1)
+                .unwrap();
             s.conn
                 .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
                 .unwrap();
@@ -269,11 +287,11 @@ mod tests {
         let path = dir.path().join("h.db");
         let wal = dir.path().join("h.db-wal");
         let s = Store::open(&path, vault()).unwrap();
-        let a = s.insert("a", None, 1).unwrap();
-        let b = s.insert("b", None, 2).unwrap();
-        s.update_text(a, "a2", None).unwrap();
+        let a = s.insert("a", None, false, 1).unwrap();
+        let b = s.insert("b", None, false, 2).unwrap();
+        s.update_text(a, "a2", None, false).unwrap();
         assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0);
-        s.insert("c", None, 3).unwrap();
+        s.insert("c", None, false, 3).unwrap();
         s.delete(b).unwrap();
         assert_eq!(std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0), 0);
     }
@@ -284,7 +302,7 @@ mod tests {
         let path = dir.path().join("h.db");
         Store::open(&path, vault())
             .unwrap()
-            .insert("a", None, 1)
+            .insert("a", None, false, 1)
             .unwrap();
         let other = Vault::from_material(&[9u8; 64]).unwrap();
         assert!(
@@ -297,13 +315,33 @@ mod tests {
     }
 
     #[test]
+    fn private_flag_round_trips_and_defaults_off() {
+        let s = Store::open_in_memory(vault()).unwrap();
+        let a = s.insert("pw", None, true, 1).unwrap();
+        // A row written before the flag existed.
+        let old = s.vault.seal(br#"{"text":"old","source":null}"#).unwrap();
+        s.conn
+            .execute(
+                "INSERT INTO entries (fingerprint, payload, created_at, last_used_at)
+                 VALUES (x'00', ?1, 2, 2)",
+                [old],
+            )
+            .unwrap();
+        let all = s.load_all().unwrap();
+        assert!(!all.iter().find(|e| e.text == "old").unwrap().private);
+        assert!(all.iter().find(|e| e.id == a).unwrap().private);
+        s.update_text(a, "pw2", None, false).unwrap();
+        assert!(!s.load_all().unwrap().iter().any(|e| e.private));
+    }
+
+    #[test]
     fn update_pin_touch_delete_clear() {
         let s = Store::open_in_memory(vault()).unwrap();
-        let a = s.insert("a", None, 1).unwrap();
-        let b = s.insert("b", None, 2).unwrap();
+        let a = s.insert("a", None, false, 1).unwrap();
+        let b = s.insert("b", None, false, 2).unwrap();
         s.set_pinned(a, true).unwrap();
         s.touch(a, 5).unwrap();
-        s.update_text(b, "b2", None).unwrap();
+        s.update_text(b, "b2", None, false).unwrap();
         let all = s.load_all().unwrap();
         assert_eq!(all[0].id, a);
         assert!(all[0].pinned);

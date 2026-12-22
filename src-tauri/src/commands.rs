@@ -10,6 +10,7 @@ use crate::{
     history::ItemView,
     logging, now_ms, open_settings_window, platform,
     settings::{CaptureFilter, Settings},
+    wake_private_expiry,
 };
 
 /// The popup never needs more rows than this; pinned rows are always included.
@@ -83,6 +84,8 @@ fn paste_failure(e: &Error) -> String {
 #[tauri::command]
 pub fn set_pinned(app: AppHandle, state: State<AppState>, id: i64, pinned: bool) -> Result<()> {
     state.history.lock().unwrap().set_pinned(id, pinned)?;
+    // An unpinned private item starts counting down.
+    wake_private_expiry(&app);
     changed(&app);
     Ok(())
 }
@@ -148,6 +151,7 @@ pub fn save_settings(
         .lock()
         .unwrap()
         .enforce_retention(new.max_items, new.max_age_days, now_ms())?;
+    wake_private_expiry(&app);
     changed(&app);
     Ok(new)
 }
@@ -179,6 +183,9 @@ pub struct Status {
     first_run: bool,
     /// Debug lines are being logged (until Tucktray restarts).
     detailed_logging: bool,
+    /// Minutes an unpinned private item is kept after its last use; 0 keeps
+    /// it like any other item.
+    private_keep_minutes: u32,
 }
 
 #[tauri::command]
@@ -198,6 +205,7 @@ pub fn get_status(state: State<AppState>) -> Status {
         platform: std::env::consts::OS,
         first_run: state.first_run,
         detailed_logging: logging::detailed(),
+        private_keep_minutes: s.private_keep_minutes,
     }
 }
 

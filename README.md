@@ -26,6 +26,7 @@ start with the first release after 0.2.1).
 | Ctrl+E or F2 | edit (Ctrl+Enter saves, Esc cancels) |
 | Del | delete (when the cursor is at the end of the search box) |
 | Ctrl+I | show or hide the full text (narrower popup when hidden) |
+| Ctrl+H | show or hide a private item's text |
 | Ctrl+, | settings |
 | Esc | clear the search, then close |
 
@@ -83,6 +84,10 @@ Settings shows the exact command to use, with a Copy button.
   and `Clipboard Viewer Ignore`, which desktop password managers set. On Linux it is
   `x-kde-passwordManagerHint`, which KeePassXC sets; not every password manager does.
   Turn on "Record copies that apps mark as private" in settings to keep them too.
+  They are then deleted 15 minutes after you last copied or used them (you can choose
+  from 1 minute to a week, or keep them like any other item), unless you pin them.
+  The popup shows them as dots until you press **Ctrl+H**, and searching never
+  matches them, so typing in the search box can't reveal one.
 - Copies without such a marker are recorded like any other copy, including those
   from browser-extension password managers and command-line tools such as
   `op read | clip`. To leave them out, add an ignore pattern or pause recording.

@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api, appName, highlight, message, relativeTime, type Item, type Status } from "./api";
+  import { api, appName, expiresIn, highlight, message, relativeTime, type Item, type Status } from "./api";
 
   const PREVIEW_LIMIT = 20_000;
 
@@ -15,6 +15,9 @@
   let status = $state<Status | null>(null);
   let error = $state<string | null>(null);
   let now = $state(Date.now());
+  /** The selected private item's text is shown. Hidden again when the selection moves. */
+  let revealed = $state(false);
+  let revealedId: number | null = null;
 
   let searchEl: HTMLInputElement;
   let editorEl = $state<HTMLTextAreaElement>();
@@ -24,6 +27,7 @@
   const pinnedCount = $derived(items.filter((i) => i.pinned).length);
   const pasteVerb = $derived(status?.pasteOnSelect === false ? "Copy" : "Paste");
   const showPreview = $derived(status?.showPreview ?? true);
+  const keepMinutes = $derived(status?.privateKeepMinutes ?? 0);
 
   /** Shows or hides the full-text pane; the window resizes to match. */
   function togglePreview() {
@@ -62,8 +66,20 @@
       fullText = null;
       return;
     }
+    if (item.id !== revealedId) revealed = false;
+    if (item.private && !revealed) {
+      fullText = null; // not even fetched until asked for
+      return;
+    }
     const text = await api.itemText(item.id).catch(() => null);
     if (seq === previewSeq) fullText = text;
+  }
+
+  function toggleReveal() {
+    if (!current?.private) return;
+    revealed = !revealed;
+    revealedId = revealed ? current.id : null;
+    loadPreview();
   }
 
   function move(delta: number) {
@@ -134,6 +150,8 @@
   }
 
   function reset() {
+    revealed = false;
+    revealedId = null;
     clearTimeout(copiedTimer);
     copied = false;
     query = "";
@@ -190,6 +208,10 @@
         e.preventDefault();
         startEdit();
         break;
+      case ctrl && e.key.toLowerCase() === "h":
+        e.preventDefault();
+        toggleReveal();
+        break;
       case ctrl && e.key.toLowerCase() === "i":
         e.preventDefault();
         togglePreview();
@@ -219,7 +241,12 @@
   onMount(() => {
     const unlisten = [listen("history-changed", () => load()), listen("popup-shown", reset)];
     reset();
-    return () => unlisten.forEach((p) => p.then((f) => f()));
+    // Keeps "deleted in …" and the times current while the popup is open.
+    const clock = setInterval(() => (now = Date.now()), 15_000);
+    return () => {
+      clearInterval(clock);
+      unlisten.forEach((p) => p.then((f) => f()));
+    };
   });
 
   /** Drags the undecorated popup from its header or footer, but not from controls in them. */
@@ -323,12 +350,20 @@
         >
           <span class="text">
             {#if item.pinned}<svg class="pin" viewBox="0 0 16 16" aria-label="Pinned"><path d="M10 2 14 6l-2 1-2.5 2.5L9 13 3 7l3.5-.5L9 4l1-2ZM5 11l-3 3" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" /></svg>{/if}
-            {#each highlight(item.preview, query) as seg}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
+            {#if item.private}
+              {@render lock()}<span class="masked" aria-label="Private item">••••••••</span>
+            {:else}
+              {#each highlight(item.preview, query) as seg}{#if seg.hit}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
+            {/if}
           </span>
           <span class="meta">
             {#if i < 9}<kbd class="quick">Ctrl {i + 1}</kbd>{/if}
             {#if appName(item.source)}<span>{appName(item.source)}</span>{/if}
-            <span>{relativeTime(item.lastUsedAt, now)}</span>
+            {#if expiresIn(item, keepMinutes, now)}
+              <span class="expires" title="Private items are deleted after {keepMinutes} min unless pinned">deleted {expiresIn(item, keepMinutes, now)}</span>
+            {:else}
+              <span>{relativeTime(item.lastUsedAt, now)}</span>
+            {/if}
           </span>
         </li>
       {/each}
@@ -359,6 +394,13 @@
           <span><kbd>Ctrl</kbd> <kbd>Enter</kbd> save</span>
           <span><kbd>Esc</kbd> cancel</span>
         </div>
+      {:else if current?.private && !revealed}
+        <div class="hidden-text">
+          <p class="dots" aria-hidden="true">••••••••••••</p>
+          <p>{current.source ? `${appName(current.source)} marked this copy as private` : "This copy was marked as private"}, so it is hidden.</p>
+          <button onclick={toggleReveal}>Show <kbd>Ctrl</kbd> <kbd>H</kbd></button>
+        </div>
+        {@render facts(current)}
       {:else if current && fullText !== null}
         <div class="sheet">
           <ol class="lines">
@@ -378,10 +420,22 @@
     {/if}
   </main>
 
+  {#snippet lock()}
+    <svg class="lock" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="7" rx="1.5" fill="currentColor" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
+  {/snippet}
+
   {#snippet facts(item: Item)}
     <div class="facts">
-      <span>{item.chars.toLocaleString()} {item.chars === 1 ? "character" : "characters"}</span>
-      {#if item.lines > 1}<span>{item.lines.toLocaleString()} lines</span>{/if}
+      {#if item.private}
+        <span class="private">{@render lock()}Private</span>
+        {#if expiresIn(item, keepMinutes, now)}
+          <span>deleted {expiresIn(item, keepMinutes, now)} unless pinned</span>
+        {/if}
+        {#if revealed}<button class="link" onclick={toggleReveal}>Hide</button>{/if}
+      {:else}
+        <span>{item.chars.toLocaleString()} {item.chars === 1 ? "character" : "characters"}</span>
+        {#if item.lines > 1}<span>{item.lines.toLocaleString()} lines</span>{/if}
+      {/if}
       {#if item.source}<span>from {appName(item.source)}</span>{/if}
       <span class="actions">
         <button onclick={() => togglePin(item)}>{item.pinned ? "Unpin" : "Pin"}</button>
@@ -544,6 +598,65 @@
     margin-right: 6px;
     color: var(--accent);
     vertical-align: -1px;
+  }
+  .lock {
+    width: 11px;
+    height: 11px;
+    margin-right: 6px;
+    color: var(--muted);
+    vertical-align: -1px;
+  }
+  .masked {
+    color: var(--muted);
+    letter-spacing: 1px;
+  }
+  .expires {
+    color: var(--accent);
+  }
+  .hidden-text {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 20px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .hidden-text p {
+    margin: 0;
+    max-width: 260px;
+  }
+  .hidden-text .dots {
+    font-size: 22px;
+    letter-spacing: 3px;
+  }
+  .hidden-text button {
+    margin-top: 6px;
+    border: 1px solid var(--faint);
+    border-radius: 6px;
+    padding: 3px 12px;
+    background: var(--bg);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .hidden-text button:hover {
+    border-color: var(--muted);
+  }
+  .private {
+    display: inline-flex;
+    align-items: center;
+    color: var(--ink);
+  }
+  .link {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--accent);
+    font-size: 12px;
+    cursor: pointer;
   }
   .meta {
     display: flex;
