@@ -1,6 +1,6 @@
 [package]
 name = "tucktray"
-version = "0.3.5"
+version = "0.3.6"
 description = "Private, fast clipboard history"
 authors = ["Tucktray contributors"]
 license = "MIT"
